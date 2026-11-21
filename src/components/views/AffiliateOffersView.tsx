@@ -37,9 +37,11 @@ export interface AffiliateOffer {
   price: string;
   payout_avg: string;
   commission_pct: number;
-  gravity_score: number;
-  units_sold: number;
+  gravity_score: number | null;
+  is_template: boolean;
+  units_sold: number | null;
   epc: string;
+  catalog_note?: string;
   vendor: string;
   affiliate_page_url: string;
   sales_page_url: string;
@@ -297,7 +299,7 @@ export function AffiliateOffersView() {
                             {offer.niche}
                           </Badge>
                           <Badge className="bg-amber-500/10 text-amber-400 border-amber-500/20 text-[10px] gap-1">
-                            <Flame className="w-3 h-3" /> Gravedad: {offer.gravity_score}
+                            <Flame className="w-3 h-3" /> Gravedad{offer.is_template ? ' (plantilla, ilustrativo)' : ''}: {offer.gravity_score ?? '—'}
                           </Badge>
                         </div>
                         <CardTitle className="text-base font-bold text-white leading-snug">

@@ -12,10 +12,9 @@ export const dynamic = 'force-dynamic';
  * consumed after being returned, so subsequent calls only return new
  * offers.
  *
- * This is SEPARATE from /api/affiliate-offers (which returns the
- * static curated TOP_AFFILIATE_OFFERS list). The two endpoints
- * serve different purposes:
- *   - /api/affiliate-offers → curated static list
+ * This is SEPARATE from /api/affiliate-offers (the user-editable
+ * catalog). The two endpoints serve different purposes:
+ *   - /api/affiliate-offers → catálogo editable del usuario
  *   - /api/mesh/affiliate-offers → user's CAZADOR-captured offers
  *
  * Auth: requires authenticated user. Returns 401 otherwise.
