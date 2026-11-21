@@ -112,7 +112,11 @@ export function SettingsView() {
   }, []);
 
   useEffect(() => {
-    fetchSettings();
+    // Mount-time data fetch: los setState ocurren dentro de la promesa
+    // asíncrona (tras awaits), no sincrónicamente en el cuerpo del efecto.
+    // El linter los detecta transitivamente por el cierre de fetchSettings.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void fetchSettings();
   }, [fetchSettings]);
 
   const getSetting = (key: string): ApiKeySetting | undefined => {

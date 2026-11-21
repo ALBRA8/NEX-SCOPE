@@ -536,3 +536,27 @@ Stage Summary:
   * test_e2e_research multi-tool: si el LLM no decide llamar save_niche+generate_keywords (porque genera otra combinación de tools), el test falla con mensaje claro. En worklog previo el agente principal confirmó que con este prompt exacto sí se llama a las 2 herramientas (Commit 9aa103e), pero el comportamiento del LLM no es 100% determinista.
   * test_e2e_research single-tool: si el user recién registrado NO tiene nichos guardados, `list_saved_niches` sigue devolviendo ok:true con array vacío — el test solo verifica el contract del evento, no el contenido.
 - Sin cambios a código de la app. Solo se crearon archivos en scripts/. El worklog se añade (no sobrescribe).
+
+
+---
+
+# worklog-new.md (historial histórico — fusionado en bloque 5, item 18)
+
+---
+Task ID: 1
+Agent: Main Agent
+Task: Fix server startup and verify NicheScope app is running
+
+Work Log:
+- Diagnosed that the dev server wasn't persisting between Bash tool invocations
+- Built production build - compiled successfully
+- Verified all API routes work correctly
+- Installed PM2 process manager for persistent server
+- Started production server with pm2
+- Cleaned up test users from database
+- Confirmed landing page renders correctly
+
+Stage Summary:
+- Server running on port 3000 via PM2 (persistent)
+- Auth API routes (register/login) working
+- App accessible through preview URL

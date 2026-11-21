@@ -64,3 +64,12 @@ agent-ctx/
 
 # Provider settings (non-secret config) — keep out of the repo to avoid churn
 .provider-settings.json
+
+# Junk / artifacts not for the repo (bloque 5, item 18)
+.zscripts/
+download/*.ZIP
+download/*.zip
+download/*.pdf
+download/*.png
+download/*.html
+.provider-settings.json

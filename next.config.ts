@@ -27,11 +27,11 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   output: "standalone",
   devIndicators: false,
-  // Turbopack workspace root — needed because /home/z/my-project/bun.lock
-  // (parent dir) confuses Next.js into treating the parent as workspace root.
-  // We tell Turbopack explicitly: this package IS the root.
+  // Turbopack root apuntado al propio proyecto (item 16 de la auditoría).
+  // Necesario porque un bun.lock en el directorio padre confunde la
+  // detección de workspace root de Turbopack.
   turbopack: {
-    root: resolve(process.cwd(), ".."),
+    root: resolve(process.cwd()),
   },
   typescript: {
     ignoreBuildErrors: false,

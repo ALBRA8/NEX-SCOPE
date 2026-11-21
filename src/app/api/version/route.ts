@@ -26,8 +26,20 @@
 
 import { NextResponse } from 'next/server';
 import { execSync } from 'child_process';
+import { readFileSync } from 'fs';
+import path from 'path';
 
-const APP_VERSION = '1.0.0';
+// Versión leída de package.json en runtime — fuente única de verdad
+// (bloque 5, item 17). Fallback 'unknown' si el archivo no está.
+function readAppVersion(): string {
+  try {
+    const raw = readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8');
+    const pkg = JSON.parse(raw);
+    return pkg.version || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
 
 function readGit(field: 'sha' | 'date'): string {
   try {
@@ -44,7 +56,7 @@ function readGit(field: 'sha' | 'date'): string {
 export async function GET() {
   return NextResponse.json({
     name: 'nexscope',
-    version: APP_VERSION,
+    version: readAppVersion(),
     buildDate: readGit('date'),
     gitSha: readGit('sha'),
     nodeVersion: process.version,
