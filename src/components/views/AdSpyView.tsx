@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ExportToAutomationButton } from '@/components/shared/ExportToAutomationButton';
 import { AIModeBanner } from '@/components/shared/AIModeBanner';
+import { AiEstimateBadge } from '@/components/shared/AiEstimateBadge';
 import { useAIStatus } from '@/hooks/use-ai-status';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -54,6 +55,7 @@ export function AdSpyView() {
   const { status: aiStatus, check: recheckAI } = useAIStatus();
   const [query, setQuery] = useState('');
   const [ads, setAds] = useState<CompetitorAd[]>([]);
+  const [adsSource, setAdsSource] = useState<string>('');
   const [filteredAds, setFilteredAds] = useState<CompetitorAd[]>([]);
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [loading, setLoading] = useState(false);
@@ -81,6 +83,7 @@ export function AdSpyView() {
 
     setLoading(true);
     setSearched(true);
+    setAdsSource('');
     try {
       const res = await fetch('/api/ad-spy', {
         method: 'POST',
@@ -92,6 +95,10 @@ export function AdSpyView() {
         throw new Error(data.error || 'Fallo al consultar el radar');
       }
 
+      if (data.source === 'unavailable') {
+        throw new Error(data.error || 'IA no disponible.');
+      }
+      setAdsSource(data.source || '');
       const received = data.ads || [];
       setAds(received);
       filterAdsList(received, categoryFilter);

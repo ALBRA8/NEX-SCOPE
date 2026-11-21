@@ -61,7 +61,7 @@ IMPORTANTE: Los valores de estimatedViews y difficulty son ESTIMACIONES generada
 
     const parsed = extractJson(content);
     if (parsed && Array.isArray(parsed.plan) && parsed.plan.length > 0) {
-      return NextResponse.json(wrapWithProvenance({ plan: parsed.plan, source: 'ai' }, aiProvenance()));
+      return NextResponse.json(wrapWithProvenance({ plan: parsed.plan, source: 'ai_estimate' }, aiProvenance()));
     }
     return NextResponse.json(
       { error: 'La IA no devolvió un JSON válido. Intenta de nuevo.', raw: content.substring(0, 200) },

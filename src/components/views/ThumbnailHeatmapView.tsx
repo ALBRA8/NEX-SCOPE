@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ExportToAutomationButton } from '@/components/shared/ExportToAutomationButton';
 import { AIModeBanner } from '@/components/shared/AIModeBanner';
+import { AiEstimateBadge } from '@/components/shared/AiEstimateBadge';
 import { useAIStatus } from '@/hooks/use-ai-status';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -63,6 +64,8 @@ export function ThumbnailHeatmapView() {
   const [simulateMobile, setSimulateMobile] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [analysis, setAnalysis] = useState<any>(null);
+  const [analysisSource, setAnalysisSource] = useState<string>('');
+  const [analysisError, setAnalysisError] = useState<string>('');
   const [copiedTitle, setCopiedTitle] = useState<string | null>(null);
 
   const { status: aiStatus } = useAIStatus();
@@ -77,6 +80,14 @@ export function ThumbnailHeatmapView() {
         body: JSON.stringify({ image_url: imageUrl, title: videoTitle, niche }),
       });
       const data = await res.json();
+      if (!res.ok || data.source === 'unavailable') {
+        setAnalysis(null);
+        setAnalysisSource('unavailable');
+        setAnalysisError(data.error || 'IA no disponible.');
+        return;
+      }
+      setAnalysisSource(data.source || '');
+      setAnalysisError('');
       if (data.ok && data.analysis) {
         setAnalysis(data.analysis);
       }
@@ -119,6 +130,19 @@ export function ThumbnailHeatmapView() {
         available={aiStatus.available}
         loading={aiStatus.loading}
       />
+
+      <AiEstimateBadge visible={analysisSource === 'ai_estimate'} />
+      {analysisError && (
+        <div className="flex flex-col items-start gap-2 rounded-md border border-red-500/30 bg-red-500/5 p-4 text-sm text-red-400">
+          <span>{analysisError}</span>
+          <button
+            onClick={analyzeThumbnail}
+            className="rounded-md border border-red-500/40 px-3 py-1 text-xs font-semibold hover:bg-red-500/10"
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
 
       {/* Header Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-card/60 backdrop-blur-md p-6 rounded-2xl border border-border/80 shadow-sm">

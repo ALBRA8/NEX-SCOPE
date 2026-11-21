@@ -60,7 +60,7 @@ IMPORTANTE: Los valores de searchVolume y existingVideos son ESTIMACIONES genera
 
     const parsed = extractJson(content);
     if (parsed && Array.isArray(parsed.gaps) && parsed.gaps.length > 0) {
-      return NextResponse.json(wrapWithProvenance({ gaps: parsed.gaps, source: 'ai' }, aiProvenance()));
+      return NextResponse.json(wrapWithProvenance({ gaps: parsed.gaps, source: 'ai_estimate' }, aiProvenance()));
     }
     return NextResponse.json(
       { error: 'La IA no devolvió un JSON válido. Intenta de nuevo.', raw: content.substring(0, 200) },

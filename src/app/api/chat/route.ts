@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({ content, source: 'ai' });
+    return NextResponse.json({ content, source: 'ai_estimate' });
   } catch (error: any) {
     logError('Chat API', error);
 

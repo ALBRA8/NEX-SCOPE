@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ExportToAutomationButton } from '@/components/shared/ExportToAutomationButton';
 import { AIModeBanner } from '@/components/shared/AIModeBanner';
+import { AiEstimateBadge } from '@/components/shared/AiEstimateBadge';
 import { useAIStatus } from '@/hooks/use-ai-status';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -59,6 +60,8 @@ export function BreakoutChannelsView() {
   const [selectedNiche, setSelectedNiche] = useState<string>('General');
   const [selectedMaxAge, setSelectedMaxAge] = useState<string>('90');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [channelsSource, setChannelsSource] = useState<string>('');
+  const [channelsError, setChannelsError] = useState<string>('');
 
   const { status: aiStatus } = useAIStatus();
   const { toast } = useToast();
@@ -68,6 +71,14 @@ export function BreakoutChannelsView() {
     try {
       const res = await fetch(`/api/breakout-channels?niche=${encodeURIComponent(selectedNiche)}&max_age=${selectedMaxAge}`);
       const data = await res.json();
+      if (!res.ok || data.source === 'unavailable') {
+        setChannels([]);
+        setChannelsSource('unavailable');
+        setChannelsError(data.error || 'IA no disponible.');
+        return;
+      }
+      setChannelsSource(data.source || '');
+      setChannelsError('');
       if (data.ok && Array.isArray(data.channels)) {
         setChannels(data.channels);
       }
@@ -100,6 +111,14 @@ export function BreakoutChannelsView() {
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
       {/* Top Banner */}
+      <AiEstimateBadge visible={channelsSource === "ai_estimate"} />
+      {channelsError && (
+        <div className="flex flex-col items-start gap-2 rounded-md border border-red-500/30 bg-red-500/5 p-4 text-sm text-red-400">
+          <span>{channelsError}</span>
+          <button onClick={fetchChannels} className="rounded-md border border-red-500/40 px-3 py-1 text-xs font-semibold hover:bg-red-500/10">Reintentar</button>
+        </div>
+      )}
+
       <AIModeBanner
         available={aiStatus.available}
         loading={aiStatus.loading}

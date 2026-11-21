@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
 
     const parsed = extractJson(content);
     if (parsed && Array.isArray(parsed.analysis)) {
-      return NextResponse.json({ ...parsed, source: 'ai' });
+      return NextResponse.json({ ...parsed, source: 'ai_estimate' });
     }
     return NextResponse.json(
       { error: 'La IA no devolvió un JSON válido. Intenta de nuevo.', raw: content.substring(0, 200) },

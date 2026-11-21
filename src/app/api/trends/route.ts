@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
     const cacheKey = buildCacheKey('trends', safeNiche, safeRegion);
     const cached = cacheGet<any>(cacheKey);
     if (cached) {
-      return NextResponse.json({ ...cached, source: 'ai', cached: true });
+      return NextResponse.json({ ...cached, source: 'ai_estimate', cached: true });
     }
 
     const zai = await ZAI.create();
@@ -78,7 +78,7 @@ IMPORTANTE: Los valores de growthRate, trendVelocity, nicheScore, monthlySearchV
     const parsed = extractJson(content);
     if (parsed && Array.isArray(parsed.trends) && parsed.trends.length > 0) {
       cacheSet(cacheKey, parsed, TRENDS_CACHE_TTL_MS);
-      return NextResponse.json(wrapWithProvenance({ ...parsed, source: 'ai' }, aiProvenance()));
+      return NextResponse.json(wrapWithProvenance({ ...parsed, source: 'ai_estimate' }, aiProvenance()));
     }
     return NextResponse.json(
       { error: 'La IA no devolvió un JSON válido. Intenta de nuevo.', raw: content.substring(0, 200) },

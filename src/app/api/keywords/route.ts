@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
     const cacheKey = buildCacheKey('keywords', safeNiche);
     const cached = cacheGet<any>(cacheKey);
     if (cached) {
-      return NextResponse.json({ keywords: cached.keywords, source: 'ai', cached: true });
+      return NextResponse.json({ keywords: cached.keywords, source: 'ai_estimate', cached: true });
     }
 
     const zai = await ZAI.create();
@@ -73,7 +73,7 @@ IMPORTANTE: Los valores de volume, competition, cpc y trend son ESTIMACIONES gen
     if (parsed && Array.isArray(parsed.keywords) && parsed.keywords.length > 0) {
       cacheSet(cacheKey, { keywords: parsed.keywords }, KEYWORDS_CACHE_TTL_MS);
       return NextResponse.json(wrapWithProvenance(
-        { keywords: parsed.keywords, source: 'ai' },
+        { keywords: parsed.keywords, source: 'ai_estimate' },
         aiProvenance()
       ));
     }

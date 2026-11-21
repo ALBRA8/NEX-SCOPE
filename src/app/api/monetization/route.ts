@@ -70,7 +70,7 @@ IMPORTANTE: Todos los valores numéricos (rpm, cpm, monthlyRevenue, annualRevenu
 
     const parsed = extractJson(content);
     if (parsed && parsed.rpm && parsed.monthlyRevenue) {
-      return NextResponse.json(wrapWithProvenance({ ...parsed, source: 'ai' }, aiProvenance()));
+      return NextResponse.json(wrapWithProvenance({ ...parsed, source: 'ai_estimate' }, aiProvenance()));
     }
     return NextResponse.json(
       { error: 'La IA no devolvió un JSON válido. Intenta de nuevo.', raw: content.substring(0, 200) },

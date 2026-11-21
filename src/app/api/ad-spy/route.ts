@@ -34,69 +34,7 @@ function calculateWinningScore(days: number, media: string): number {
   return Math.min(99, Math.max(10, score));
 }
 
-function getMockAds(query: string): CompetitorAd[] {
-  const q = query.trim() || 'E-Commerce';
-  const presets = [
-    {
-      brand_name: `${q} Pro Official`,
-      headline: `Oferta Especial - 50% Menos Solo Hoy`,
-      copy_text: `¡No compres otro ${q} antes de ver esto! El 90% de la gente comete el error de pagar de más por productos que no duran ni dos semanas.`,
-      hook: `¡No compres otro ${q} antes de ver esto!`,
-      hook_category: 'advertencia' as const,
-      days_active: 52,
-      media_type: 'video' as const,
-      cta: 'Comprar ahora',
-    },
-    {
-      brand_name: `Nova ${q}`,
-      headline: `El Secreto que las Marcas Ocultan`,
-      copy_text: `¿Por qué nadie te dijo este truco sobre ${q}? Llevo 3 meses probándolo a diario y los resultados cambiaron por completo mi rutina.`,
-      hook: `¿Por qué nadie te dijo este truco sobre ${q}?`,
-      hook_category: 'curiosidad' as const,
-      days_active: 38,
-      media_type: 'video' as const,
-      cta: 'Más información',
-    },
-    {
-      brand_name: `Aura Comfort`,
-      headline: `Dile Adiós a los Dolores y Frustraciones`,
-      copy_text: `Si estás harto de perder tiempo y dinero con ${q} de mala calidad, esta es la solución definitiva diseñada por ingenieros.`,
-      hook: `Si estás harto de perder tiempo y dinero, esto es para ti.`,
-      hook_category: 'problema_solucion' as const,
-      days_active: 24,
-      media_type: 'carousel' as const,
-      cta: 'Ordenar hoy',
-    },
-    {
-      brand_name: `${q} Labs`,
-      headline: `Más de 20.000 Clientes Felices`,
-      copy_text: `Calificación de 4.9 estrellas con más de 14.000 opiniones reales. No creas en promesas vacías: mira lo que dicen quienes ya lo tienen.`,
-      hook: `Más de 20.000 personas no pueden estar equivocadas.`,
-      hook_category: 'prueba_social' as const,
-      days_active: 74,
-      media_type: 'video' as const,
-      cta: 'Ver opiniones',
-    },
-    {
-      brand_name: `Elite ${q}`,
-      headline: `Envío Gratis 24 Horas Garantizado`,
-      copy_text: `El secreto mejor guardado de la industria de ${q}. Calidad premium directo de fábrica sin los sobrecostos de las tiendas tradicionales.`,
-      hook: `El secreto mejor guardado de la industria que nadie te cuenta.`,
-      hook_category: 'curiosidad' as const,
-      days_active: 19,
-      media_type: 'video' as const,
-      cta: 'Comprar con descuento',
-    },
-  ];
-
-  return presets.map((p, i) => ({
-    ...p,
-    id: `ad_${i + 1}_${Date.now()}`,
-    platform: i % 2 === 0 ? 'meta' : 'tiktok',
-    winning_score: calculateWinningScore(p.days_active, p.media_type),
-    source_url: `https://www.facebook.com/ads/library/?q=${encodeURIComponent(p.brand_name)}`,
-  }));
-}
+// Datos falsos eliminados (bloque 2): getMockAds ya no existe.
 
 export async function POST(req: NextRequest) {
   // Auth gate opcional / permissivo para pruebas locales fluidas
@@ -162,15 +100,18 @@ Categorías permitidas de hook_category: 'advertencia' | 'curiosidad' | 'problem
         });
 
         ads.sort((a, b) => b.winning_score - a.winning_score);
-        return NextResponse.json({ ok: true, source: 'ai_radar', ads });
+        return NextResponse.json({ ok: true, source: 'ai_estimate', ads });
       }
     } catch (aiErr) {
       logError('ad-spy:ai-error', aiErr);
     }
 
     // Fallback heurístico si no hay conexión ZAI
-    const fallbackAds = getMockAds(query);
-    return NextResponse.json({ ok: true, source: 'heuristics_radar', ads: fallbackAds });
+    // Sin datos falsos: si la IA no está disponible se informa claramente (503).
+    return NextResponse.json(
+      { ok: false, error: 'IA no disponible para ad-spy. Reintentá en unos segundos.', source: 'unavailable' },
+      { status: 503 }
+    );
   } catch (err: any) {
     logError('ad-spy:unhandled', err);
     return NextResponse.json({ error: err.message || 'Error en el radar de espionaje' }, { status: 500 });

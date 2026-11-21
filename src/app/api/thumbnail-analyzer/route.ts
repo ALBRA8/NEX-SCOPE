@@ -29,38 +29,7 @@ export interface ThumbnailAnalysisResult {
   high_ctr_titles: TitleOption[];
 }
 
-function getFallbackAnalysis(niche: string): ThumbnailAnalysisResult {
-  return {
-    predicted_ctr: 89,
-    mobile_readability: 92,
-    facial_emotion: 86,
-    contrast_score: 91,
-    verdict: 'Viral Escalable',
-    critique: 'Excelente contraste en la figura principal. La mirada dirige la atención directamente al objeto misterioso. En pantallas móviles de 5 pulgadas el texto de 3 palabras se lee con claridad instantánea.',
-    focal_points: [
-      { x: 38, y: 42, radius: 24, intensity: 0.95, label: 'Expresión Facial / Mirada' },
-      { x: 72, y: 55, radius: 20, intensity: 0.88, label: 'Elemento de Contraste / Objeto Clave' },
-      { x: 50, y: 82, radius: 22, intensity: 0.75, label: 'Texto Gancho de Alto Contraste' },
-    ],
-    high_ctr_titles: [
-      {
-        title: 'Lo que la ciencia descubrió en este lugar lo cambia TODO',
-        ctr_boost: '+28% CTR',
-        angle: 'Brecha de Curiosidad Extrema',
-      },
-      {
-        title: 'El grave error que comete el 90% antes de los 30 años',
-        ctr_boost: '+22% CTR',
-        angle: 'Aversión a la Pérdida / Anti-Error',
-      },
-      {
-        title: 'Por qué dejé de hacer esto tras 5 años (y qué pasó)',
-        ctr_boost: '+18% CTR',
-        angle: 'Prueba Personal / Transformación',
-      },
-    ],
-  };
-}
+// Datos falsos eliminados (bloque 2): getFallbackAnalysis ya no existe.
 
 export async function POST(request: NextRequest) {
   try {
@@ -112,14 +81,17 @@ Responde ÚNICAMENTE en JSON con esta estructura exacta:
       const raw = aiRes.choices[0]?.message?.content || '';
       const parsed = extractJson(raw);
       if (parsed && typeof parsed.predicted_ctr === 'number') {
-        return NextResponse.json({ ok: true, source: 'ai_vision_model', analysis: parsed });
+        return NextResponse.json({ ok: true, source: 'ai_estimate', analysis: parsed });
       }
     } catch (aiErr) {
       logError('thumbnail-analyzer:ai-error', aiErr);
     }
 
-    const fallback = getFallbackAnalysis(currentNiche);
-    return NextResponse.json({ ok: true, source: 'fallback_model', analysis: fallback });
+    // Sin datos falsos: si la IA no está disponible se informa claramente (503).
+    return NextResponse.json(
+      { ok: false, error: 'IA no disponible para thumbnail-analyzer. Reintentá en unos segundos.', source: 'unavailable' },
+      { status: 503 }
+    );
   } catch (err: any) {
     logError('thumbnail-analyzer:unhandled', err);
     return NextResponse.json({ error: err.message || 'Error en análisis de miniatura' }, { status: 500 });

@@ -29,113 +29,7 @@ export interface BreakoutChannel {
   top_viral_videos: ViralVideoItem[];
 }
 
-function getFallbackBreakoutChannels(niche: string): BreakoutChannel[] {
-  return [
-    {
-      id: 'chan_01',
-      channel_name: 'Cronos Misterios AI',
-      handle: '@cronosmisterios',
-      avatar: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=100&h=100&fit=crop',
-      channel_age_days: 41,
-      subscribers: '12.4K',
-      video_count: 9,
-      niche: 'Misterio & Historias Faceless',
-      breakout_score: 98,
-      outlier_multiplier: '18.6x',
-      growth_velocity: '+620 subs/día',
-      why_it_works: 'Ganchos visuales con zoom dinámico en el segundo 1, narración con voz profunda y preguntas sin resolver al final que disparan comentarios.',
-      recommended_action: 'Replicar el formato de relatos arqueológicos prohibidos usando estilo cinemático y música de tensión continua.',
-      top_viral_videos: [
-        {
-          title: 'El artefacto sumerio que la ciencia se niega a analizar',
-          views: '482K',
-          outlier_factor: '22x',
-          published_days_ago: 8,
-          video_url: 'https://youtube.com/watch?v=mock1',
-        },
-        {
-          title: 'Lo que encontraron en la cueva de Tayos en 1976',
-          views: '210K',
-          outlier_factor: '15x',
-          published_days_ago: 16,
-          video_url: 'https://youtube.com/watch?v=mock2',
-        },
-      ],
-    },
-    {
-      id: 'chan_02',
-      channel_name: 'NeuroRendimiento 1%',
-      handle: '@neurorendimiento',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop',
-      channel_age_days: 58,
-      subscribers: '18.9K',
-      video_count: 14,
-      niche: 'Productividad & Salud Mental',
-      breakout_score: 94,
-      outlier_multiplier: '12.2x',
-      growth_velocity: '+480 subs/día',
-      why_it_works: 'Simplifica papers científicos de Stanford y Huberman en protocolos de 4 pasos con tipografía grande y fondos oscuros de alta retención.',
-      recommended_action: 'Cubrir rutinas de dopamina y trucos de sueño con formato de lista numerada y tono de autoridad médica accesible.',
-      top_viral_videos: [
-        {
-          title: 'El hábito de 2 minutos que resetea tu dopamina según neurobiólogos',
-          views: '365K',
-          outlier_factor: '14x',
-          published_days_ago: 12,
-          video_url: 'https://youtube.com/watch?v=mock3',
-        },
-      ],
-    },
-    {
-      id: 'chan_03',
-      channel_name: 'Búnker Financiero',
-      handle: '@bunkerfinanciero',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop',
-      channel_age_days: 29,
-      subscribers: '8.1K',
-      video_count: 6,
-      niche: 'Finanzas & Inversión',
-      breakout_score: 96,
-      outlier_multiplier: '16.5x',
-      growth_velocity: '+710 subs/día',
-      why_it_works: 'Títulos de contraste extremo ("El error del que nadie habla") y gráficos limpios comparativos que detienen el scroll publicitario.',
-      recommended_action: 'Atacar el nicho de cuentas de ahorro de alto rendimiento y comparativas de tarjetas de crédito sin rostro.',
-      top_viral_videos: [
-        {
-          title: 'Por qué tener $10,000 en el banco es una trampa silenciosa',
-          views: '310K',
-          outlier_factor: '19x',
-          published_days_ago: 5,
-          video_url: 'https://youtube.com/watch?v=mock4',
-        },
-      ],
-    },
-    {
-      id: 'chan_04',
-      channel_name: 'IA Sin Rodeos',
-      handle: '@iasinrodeos',
-      avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&h=100&fit=crop',
-      channel_age_days: 67,
-      subscribers: '26.3K',
-      video_count: 19,
-      niche: 'Tecnología & IA',
-      breakout_score: 92,
-      outlier_multiplier: '9.8x',
-      growth_velocity: '+540 subs/día',
-      why_it_works: 'Tutoriales relámpago de herramientas gratuitas de IA que reemplazan software de pago, ritmo ultra acelerado con zoom continuo.',
-      recommended_action: 'Crear tutoriales de cómo automatizar tareas pesadas usando combinaciones de herramientas IA gratuitas.',
-      top_viral_videos: [
-        {
-          title: '5 herramientas de IA gratuitas que parecen totalmente ilegales',
-          views: '540K',
-          outlier_factor: '11x',
-          published_days_ago: 14,
-          video_url: 'https://youtube.com/watch?v=mock5',
-        },
-      ],
-    },
-  ];
-}
+// Datos falsos eliminados (bloque 2): getFallbackBreakoutChannels ya no existe.
 
 export async function GET(request: NextRequest) {
   try {
@@ -187,14 +81,17 @@ Responde ÚNICAMENTE en JSON con esta estructura exacta:
       const raw = aiRes.choices[0]?.message?.content || '';
       const parsed = extractJson(raw);
       if (parsed && Array.isArray(parsed.channels) && parsed.channels.length > 0) {
-        return NextResponse.json({ ok: true, source: 'vanta_intelligence_ai', channels: parsed.channels });
+        return NextResponse.json({ ok: true, source: 'ai_estimate', channels: parsed.channels });
       }
     } catch (aiErr) {
       logError('breakout-channels:ai-error', aiErr);
     }
 
-    const fallback = getFallbackBreakoutChannels(niche);
-    return NextResponse.json({ ok: true, source: 'fallback_intelligence', channels: fallback });
+    // Sin datos falsos: si la IA no está disponible se informa claramente (503).
+    return NextResponse.json(
+      { ok: false, error: 'IA no disponible para breakout-channels. Reintentá en unos segundos.', source: 'unavailable' },
+      { status: 503 }
+    );
   } catch (err: any) {
     logError('breakout-channels:unhandled', err);
     return NextResponse.json({ error: err.message || 'Error escaneando canales anómalos' }, { status: 500 });

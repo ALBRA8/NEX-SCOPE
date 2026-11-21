@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ExportToAutomationButton } from '@/components/shared/ExportToAutomationButton';
 import { AIModeBanner } from '@/components/shared/AIModeBanner';
+import { AiEstimateBadge } from '@/components/shared/AiEstimateBadge';
 import { useAIStatus } from '@/hooks/use-ai-status';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -61,11 +62,15 @@ export function ProductSpyView() {
   // Tab 1: Products
   const [productCategory, setProductCategory] = useState('Todas');
   const [products, setProducts] = useState<WinningProduct[]>([]);
+  const [productsSource, setProductsSource] = useState<string>('');
+  const [productsError, setProductsError] = useState<string>('');
   const [loadingProducts, setLoadingProducts] = useState(false);
 
   // Tab 2: Sounds
   const [soundMood, setSoundMood] = useState('Todos');
   const [sounds, setSounds] = useState<ViralSound[]>([]);
+  const [soundsSource, setSoundsSource] = useState<string>('');
+  const [soundsError, setSoundsError] = useState<string>('');
   const [loadingSounds, setLoadingSounds] = useState(false);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -79,6 +84,14 @@ export function ProductSpyView() {
         body: JSON.stringify({ category: cat }),
       });
       const data = await res.json();
+      if (!res.ok || data.source === 'unavailable') {
+        setProducts([]);
+        setProductsSource('unavailable');
+        setProductsError(data.error || 'IA no disponible.');
+        return;
+      }
+      setProductsSource(data.source || '');
+      setProductsError('');
       setProducts(data.products || []);
     } catch (err: any) {
       toast({
@@ -100,6 +113,14 @@ export function ProductSpyView() {
         body: JSON.stringify({ mood }),
       });
       const data = await res.json();
+      if (!res.ok || data.source === 'unavailable') {
+        setSounds([]);
+        setSoundsSource('unavailable');
+        setSoundsError(data.error || 'IA no disponible.');
+        return;
+      }
+      setSoundsSource(data.source || '');
+      setSoundsError('');
       setSounds(data.sounds || []);
     } catch (err: any) {
       toast({
@@ -180,6 +201,18 @@ export function ProductSpyView() {
 
         {/* ── SUBPESTAÑA 1: PRODUCTOS GANADORES ── */}
         <TabsContent value="products" className="space-y-4 m-0">
+          <AiEstimateBadge visible={productsSource === 'ai_estimate'} />
+          {productsError && (
+            <div className="flex flex-col items-start gap-2 rounded-md border border-red-500/30 bg-red-500/5 p-4 text-sm text-red-400">
+              <span>{productsError}</span>
+              <button
+                onClick={() => fetchProducts(productCategory)}
+                className="rounded-md border border-red-500/40 px-3 py-1 text-xs font-semibold hover:bg-red-500/10"
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <span className="text-xs text-neutral-400">Filtrar por categoría:</span>
@@ -332,6 +365,18 @@ export function ProductSpyView() {
 
         {/* ── SUBPESTAÑA 2: AUDIOS VIRALES TIKTOK ── */}
         <TabsContent value="sounds" className="space-y-4 m-0">
+          <AiEstimateBadge visible={soundsSource === 'ai_estimate'} />
+          {soundsError && (
+            <div className="flex flex-col items-start gap-2 rounded-md border border-red-500/30 bg-red-500/5 p-4 text-sm text-red-400">
+              <span>{soundsError}</span>
+              <button
+                onClick={() => fetchSounds(soundMood)}
+                className="rounded-md border border-red-500/40 px-3 py-1 text-xs font-semibold hover:bg-red-500/10"
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <span className="text-xs text-neutral-400">Estilo / Mood:</span>
