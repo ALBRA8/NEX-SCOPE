@@ -39,6 +39,10 @@ model User {
   memories         Memory[]
   executionTraces  ExecutionTrace[]
   externalSignals  ExternalSignal[]
+  schedulerConfig  SchedulerConfig?
+  automationRules  AutomationRule[]
+  automationLogs   AutomationLog[]
+  affiliateOffers  AffiliateOffer[]
 }
 
 model SavedNiche {
@@ -193,4 +197,103 @@ model ExternalSignal {
   @@index([userId, type])
   @@index([userId, consumed])
   @@index([source, type, consumed])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// SchedulerConfig — persisted per-user scheduler state (block 3)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// Replaces the in-memory SCHEDULER_STATE that reset on every restart and
+// carried invented stats (18 cycles / 36 videos). All counters start at 0.
+model SchedulerConfig {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enabled            Boolean  @default(false)
+  frequency          String   @default("daily_08am") // daily_08am | every_12h | every_6h
+  preferredNiche     String   @default("")
+  targetFormat       String   @default("short")
+  maxVideosPerCycle  Int      @default(1)
+  notifyWebhook      String   @default("")
+  totalCyclesRun     Int      @default(0)
+  totalVideosProduced Int     @default(0)
+  successfulRuns     Int      @default(0)
+  failedRuns         Int      @default(0)
+  lastRunAt          DateTime?
+  nextRunAt          DateTime?
+  workerSeenAt       DateTime? // heartbeat written by the scheduler worker
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// AutomationRule — user-defined dispatch rules (block 3)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+model AutomationRule {
+  id                String    @id @default(cuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name              String
+  enabled           Boolean   @default(true)
+  triggerSource     String    // winning_products | breakout_channels | ad_spy | viral_sounds
+  conditionLabel    String    @default("")
+  targetType        String    @default("youtube_automation") // youtube_automation | external_webhook
+  targetUrl         String
+  targetFormat      String    @default("short")
+  totalDispatches   Int       @default(0)
+  lastDispatchedAt  DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// AutomationLog — real dispatch audit trail (block 3)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+model AutomationLog {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ruleId          String?
+  ruleName        String
+  targetUrl       String
+  status          String   // success | failed
+  statusCode      Int?
+  responseTimeMs  Int?
+  message         String
+  payloadSummary  String   @default("")
+  createdAt       DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// AffiliateOffer — user-editable catalog (block 4)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// Fields gravity/epc/unitsSold are OPTIONAL template hints seeded as
+// 'plantilla' — they are illustrative, not measured. The user owns and
+// edits their own catalog rows.
+model AffiliateOffer {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title           String
+  network         String    @default("JVZoo")
+  niche           String    @default("")
+  price           String    @default("")
+  payoutAvg       String    @default("")
+  commissionPct   Float?
+  gravityScore    Float?
+  unitsSold       Int?
+  epc             String    @default("")
+  vendor          String    @default("")
+  affiliatePageUrl String   @default("")
+  salesPageUrl    String    @default("")
+  hook            String    @default("")
+  isTemplate      Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([userId, niche])
 }

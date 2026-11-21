@@ -31,6 +31,7 @@ import { motion } from 'framer-motion';
 
 export function SchedulerView() {
   const [config, setConfig] = useState<any>(null);
+  const [cronStatus, setCronStatus] = useState<string>('stopped');
   const [loading, setLoading] = useState<boolean>(true);
   const [runningCycle, setRunningCycle] = useState<boolean>(false);
   const [lastCycleResult, setLastCycleResult] = useState<any>(null);
@@ -44,6 +45,7 @@ export function SchedulerView() {
       const data = await res.json();
       if (data.ok && data.config) {
         setConfig(data.config);
+          setCronStatus(data.cron_status || 'stopped');
       }
     } catch (err: any) {
       toast({
@@ -71,6 +73,7 @@ export function SchedulerView() {
       const data = await res.json();
       if (data.ok) {
         setConfig(data.config);
+          setCronStatus(data.cron_status || 'stopped');
         toast({
           title: data.config.enabled ? '¡Piloto Automático ACTIVADO!' : 'Piloto Automático en PAUSA',
           description: data.config.enabled
@@ -166,7 +169,7 @@ export function SchedulerView() {
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-background/60 border border-border/60">
             <span className="text-xs font-semibold text-muted-foreground">
-              {config?.enabled ? '🟢 ACTIVO' : '⚪ EN PAUSA'}
+              {cronStatus === 'active' ? '🟢 ACTIVO (worker)' : config?.enabled ? '🟠 Programador detenido — worker no activo' : '⚪ EN PAUSA'}
             </span>
             <Switch checked={config?.enabled || false} onCheckedChange={toggleScheduler} />
           </div>

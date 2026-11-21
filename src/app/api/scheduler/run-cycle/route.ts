@@ -1,98 +1,201 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { logError } from '@/lib/errors';
-import { TOP_AFFILIATE_OFFERS } from '@/app/api/affiliate-offers/route';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * NexScope — /api/scheduler/run-cycle (auth, bloque 3)
+ *
+ * Ejecuta UN ciclo real del piloto automático:
+ *   1. Lee SchedulerConfig persistida (nicho preferido, formato, límite).
+ *   2. Elige una oportunidad del catálogo REAL del usuario
+ *      (AffiliateOffer en DB) — nunca siempre la misma oferta: rota entre
+ *      las que matchean el nicho preferido, priorizando no repetir la
+ *      última enviada (por lastDispatchedAt de AutomationRule si existe).
+ *   3. Despacha a la fábrica (FACTORY_URL, default http://127.0.0.1:8000)
+ *      en POST /api/factory/ideas con {"idea": "<texto>"}.
+ *   4. Si la fábrica no responde → ciclo 'failed' + reintento programado.
+ *      NUNCA reporta éxito falso.
+ *   5. Persiste contadores reales en SchedulerConfig y AutomationLog.
+ *
+ * El modo 'ecommerce' hardcodeado fue eliminado (bloque 3, item 10).
+ */
+
+const FACTORY_URL = (process.env.FACTORY_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+
+function frequencyToIntervalMs(frequency: string): number {
+  switch (frequency) {
+    case 'every_6h': return 6 * 3600_000;
+    case 'every_12h': return 12 * 3600_000;
+    case 'daily_08am':
+    default: return 24 * 3600_000;
+  }
+}
 
 export async function POST(request: NextRequest) {
   const user = await getAuthenticatedUser(request);
   if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+
   const startMs = Date.now();
+
   try {
     const body = await request.json().catch(() => ({}));
-    const mode = body.mode || 'affiliate'; // 'affiliate' | 'ecommerce'
-    const forcedNiche = body.niche || 'AI & Software';
+    const forcedNiche = typeof body.niche === 'string' ? body.niche.slice(0, 120) : '';
 
-    let selectedOpportunity: any;
-
-    if (mode === 'affiliate') {
-      // 1. Tomar la oferta de afiliados con mayor gravedad del catálogo JVZoo/ClickBank
-      const sortedOffers = [...TOP_AFFILIATE_OFFERS].sort((a, b) => b.gravity_score - a.gravity_score);
-      const topOffer = sortedOffers[0]; // ej: Synthesys Actors o Adastra Studio Bundle
-
-      selectedOpportunity = {
-        title: topOffer.title,
-        niche: topOffer.niche,
-        angle: topOffer.hook,
-        winning_score: Math.min(99, Math.round(topOffer.gravity_score / 2) + 20),
-        margin: `Comisión ${topOffer.commission_pct}% · Payout ${topOffer.payout_avg}`,
-        format: 'short',
-        visual_style: 'neon_studio_pip',
-        affiliate_url: topOffer.affiliate_page_url,
-        timestamp: new Date().toISOString(),
-      };
-    } else {
-      selectedOpportunity = {
-        title: 'Cafetera Espresso Portátil OutIn (Trend +380%)',
-        niche: forcedNiche,
-        angle: 'Problema vs Solución (Arcads Hook: ¡Deja de gastar $5 todos los días en café!)',
-        winning_score: 96,
-        margin: '62% (~$40 ganancia por unidad)',
-        format: 'short',
-        visual_style: 'luxury_dark',
-        timestamp: new Date().toISOString(),
-      };
+    // 1. Config persistida
+    const cfg = await db.schedulerConfig.findUnique({ where: { userId: user.id } });
+    if (!cfg) {
+      return NextResponse.json(
+        { ok: false, error: 'No hay configuración del scheduler. Guardala primero en la vista Piloto Automático.' },
+        { status: 400 }
+      );
     }
 
-    // 2. Comprobación y despacho al endpoint de ideas de YouTube Automation
-    let automationStatus = 'success';
-    let automationMessage = 'Video encolado y listo para producción.';
-    try {
-      const ideaPayload = {
-        idea: `Review: ${selectedOpportunity.title} | Gancho: ${selectedOpportunity.angle} | Formato: ${selectedOpportunity.format}`,
-      };
+    const preferredNiche = forcedNiche || cfg.preferredNiche || '';
 
-      const res = await fetch('http://127.0.0.1:8000/api/factory/ideas', {
+    // 2. Oportunidades del catálogo REAL del usuario (no inventadas)
+    const catalog = await db.affiliateOffer.findMany({
+      where: { userId: user.id, ...(preferredNiche ? { niche: { contains: preferredNiche } } : {}) },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    // Fallback al catálogo completo si el nicho no matchea nada
+    const pool = catalog.length > 0
+      ? catalog
+      : await db.affiliateOffer.findMany({ where: { userId: user.id }, orderBy: { updatedAt: 'desc' } });
+
+    if (pool.length === 0) {
+      return NextResponse.json(
+        {
+          ok: false,
+          status: 'failed',
+          error: 'Catálogo de ofertas vacío. Agregá ofertas en "Ofertas de Afiliados" para que el piloto pueda elegir.',
+        },
+        { status: 400 }
+      );
+    }
+
+    // Rotación real: evitar repetir la última oferta despachada
+    const lastLog = await db.automationLog.findFirst({
+      where: { userId: user.id, ruleName: { contains: 'Piloto Automático' } },
+      orderBy: { createdAt: 'desc' },
+    });
+    const lastTitle = lastLog ? extractTitleFromPayload(lastLog.payloadSummary) : null;
+    const candidates = pool.filter((o) => o.title !== lastTitle);
+    const chosen = (candidates.length > 0 ? candidates : pool)[Math.floor(Math.random() * (candidates.length > 0 ? candidates.length : pool.length))];
+
+    const idea = `Review: ${chosen.title} | Nicho: ${chosen.niche || 'General'} | Gancho: ${chosen.hook || chosen.title} | Formato: ${cfg.targetFormat}`;
+
+    // 3. Despacho REAL a la fábrica
+    let factoryOk = false;
+    let factoryStatus: number | null = null;
+    let factoryMessage = '';
+    try {
+      const res = await fetch(`${FACTORY_URL}/api/factory/ideas`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(ideaPayload),
-        signal: AbortSignal.timeout(3000),
+        body: JSON.stringify({ idea }),
+        signal: AbortSignal.timeout(8000),
       });
-
-      if (res.ok) {
-        automationMessage = 'Conectado a YouTube Automation (:8000). Orden encolada en la fábrica exitosamente.';
-      } else {
-        automationMessage = `Fábrica local respondió con código HTTP ${res.status}`;
-      }
-    } catch {
-      automationMessage = 'Fábrica en espera: Orden registrada localmente para ejecución en el siguiente ciclo.';
+      factoryStatus = res.status;
+      factoryOk = res.ok;
+      factoryMessage = factoryOk
+        ? `Fábrica aceptó la idea (HTTP ${res.status}).`
+        : `Fábrica respondió con código HTTP ${res.status}.`;
+    } catch (err: any) {
+      factoryMessage = `Fábrica no accesible en ${FACTORY_URL}: ${err?.message || 'sin respuesta'}`;
     }
 
-    // 3. Notificación del ciclo
-    const notificationPayload = {
-      event: 'autonomous_cycle_completed',
-      title: `🎉 [Piloto Automático 24/7] Video Encolado: ${selectedOpportunity.title}`,
-      details: `Nicho: ${selectedOpportunity.niche} | ${selectedOpportunity.margin}`,
-      hook: selectedOpportunity.angle,
-      duration_ms: Date.now() - startMs,
-    };
+    // 4. Registro REAL del ciclo — sin éxito falso
+    const cycleStatus = factoryOk ? 'success' : 'failed';
+    const now = new Date();
+
+    await db.automationLog.create({
+      data: {
+        userId: user.id,
+        ruleId: null,
+        ruleName: `Piloto Automático — ciclo ${cfg.totalCyclesRun + 1}`,
+        targetUrl: `${FACTORY_URL}/api/factory/ideas`,
+        status: cycleStatus,
+        statusCode: factoryStatus,
+        responseTimeMs: Date.now() - startMs,
+        message: factoryMessage,
+        payloadSummary: `Oferta: ${chosen.title} · Nicho: ${chosen.niche || 'General'} · ${cfg.targetFormat}`,
+      },
+    });
+
+    await db.schedulerConfig.update({
+      where: { userId: user.id },
+      data: {
+        totalCyclesRun: { increment: 1 },
+        totalVideosProduced: factoryOk ? { increment: 1 } : { increment: 0 },
+        successfulRuns: factoryOk ? { increment: 1 } : { increment: 0 },
+        failedRuns: factoryOk ? { increment: 0 } : { increment: 1 },
+        lastRunAt: now,
+        // Reintento programado si falló; siguiente ciclo normal si OK
+        nextRunAt: new Date(now.getTime() + (factoryOk ? frequencyToIntervalMs(cfg.frequency) : 15 * 60_000)),
+      },
+    });
+
+    // Notificación opcional al webhook configurado (si hay)
+    if (cfg.notifyWebhook) {
+      try {
+        const ssrfMod = await import('@/lib/ssrf');
+        const ssrf = ssrfMod.assertSafeOutboundUrl(cfg.notifyWebhook);
+        if (ssrf.ok) {
+          await fetch(cfg.notifyWebhook, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              event: 'autonomous_cycle_completed',
+              status: cycleStatus,
+              title: chosen.title,
+              niche: chosen.niche,
+              message: factoryMessage,
+              duration_ms: Date.now() - startMs,
+            }),
+            signal: AbortSignal.timeout(5000),
+          });
+        }
+      } catch {
+        // notificación best-effort — no afecta el resultado del ciclo
+      }
+    }
 
     return NextResponse.json({
-      ok: true,
-      cycle_id: `cycle_${Date.now()}`,
+      ok: factoryOk,
+      status: cycleStatus,
+      cycle_id: `cycle_${now.getTime()}`,
       execution_time_ms: Date.now() - startMs,
-      opportunity: selectedOpportunity,
-      automation_bridge: {
-        status: automationStatus,
-        message: automationMessage,
-        target_endpoint: 'http://127.0.0.1:8000/api/factory/ideas',
+      opportunity: {
+        title: chosen.title,
+        niche: chosen.niche,
+        hook: chosen.hook,
+        format: cfg.targetFormat,
+        affiliate_url: chosen.affiliatePageUrl,
+        is_template: chosen.isTemplate,
       },
-      notification: {
-        sent: true,
-        preview: notificationPayload,
+      automation_bridge: {
+        status: cycleStatus,
+        status_code: factoryStatus,
+        message: factoryMessage,
+        target_endpoint: `${FACTORY_URL}/api/factory/ideas`,
+      },
+      stats: {
+        total_cycles_run: cfg.totalCyclesRun + 1,
+        successful_runs: cfg.successfulRuns + (factoryOk ? 1 : 0),
+        failed_runs: cfg.failedRuns + (factoryOk ? 0 : 1),
       },
     });
   } catch (err: any) {
     logError('scheduler:run-cycle-error', err);
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 });
   }
+}
+
+function extractTitleFromPayload(payloadSummary: string): string | null {
+  const m = payloadSummary.match(/Oferta: ([^·]+)/);
+  return m ? m[1].trim() : null;
 }

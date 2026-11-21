@@ -1,159 +1,161 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { logError } from '@/lib/errors';
+import { assertSafeOutboundUrl } from '@/lib/ssrf';
 
-export interface AutomationRule {
-  id: string;
-  name: string;
-  enabled: boolean;
-  trigger_source: 'winning_products' | 'breakout_channels' | 'ad_spy' | 'viral_sounds';
-  condition_label: string;
-  target_type: 'youtube_automation' | 'external_webhook';
-  target_url: string;
-  target_format: 'short' | 'long';
-  total_dispatches: number;
-  last_dispatched_at: string | null;
-  created_at: string;
-}
+export const dynamic = 'force-dynamic';
 
-export interface AutomationLog {
-  id: string;
-  rule_id: string;
-  rule_name: string;
-  target_url: string;
-  status: 'success' | 'failed';
-  status_code: number;
-  response_time_ms: number;
-  message: string;
-  payload_summary: string;
-  timestamp: string;
-}
+/**
+ * NexScope — /api/automations (auth, bloque 3)
+ *
+ * Reglas de automatización PERSISTIDAS en Prisma (modelo AutomationRule).
+ * El estado en memoria (RULES_DB / LOGS_DB) y las cifras inventadas
+ * (total_dispatches: 14, 8, 3 — logs de ejemplo con URLs mock-*) fueron
+ * eliminados. Todo empieza en 0 y el historial es real.
+ *
+ * La URL de la fábrica es configurable: FACTORY_URL (default 127.0.0.1:8000).
+ */
 
-// Estado en memoria para la sesión
-let RULES_DB: AutomationRule[] = [
-  {
-    id: 'rule_1',
-    name: '🚀 Auto-Fábrica: Productos Ganadores > 60% Margen',
-    enabled: true,
-    trigger_source: 'winning_products',
-    condition_label: 'Margen de Ganancia >= 60% & Saturación Baja',
-    target_type: 'youtube_automation',
-    target_url: 'http://127.0.0.1:8000/api/quick-create',
-    target_format: 'short',
-    total_dispatches: 14,
-    last_dispatched_at: new Date(Date.now() - 3600000 * 2).toISOString(),
-    created_at: new Date(Date.now() - 86400000 * 3).toISOString(),
-  },
-  {
-    id: 'rule_2',
-    name: '🔥 Alerta Outliers Vanta: Canales < 60d con > 15x',
-    enabled: true,
-    trigger_source: 'breakout_channels',
-    condition_label: 'Antigüedad < 60 días & Multiplicador Outlier >= 15x',
-    target_type: 'external_webhook',
-    target_url: 'https://discord.com/api/webhooks/mock-n8n-alert',
-    target_format: 'short',
-    total_dispatches: 8,
-    last_dispatched_at: new Date(Date.now() - 3600000 * 5).toISOString(),
-    created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
-  },
-  {
-    id: 'rule_3',
-    name: '🎵 Tendencias TikTok: Crecimiento Semanal > 200%',
-    enabled: false,
-    trigger_source: 'viral_sounds',
-    condition_label: 'Crecimiento de Audio >= +200% semanal',
-    target_type: 'youtube_automation',
-    target_url: 'http://127.0.0.1:8000/api/quick-create',
-    target_format: 'short',
-    total_dispatches: 3,
-    last_dispatched_at: new Date(Date.now() - 86400000).toISOString(),
-    created_at: new Date(Date.now() - 86400000 * 5).toISOString(),
-  },
-];
+const FACTORY_URL = (process.env.FACTORY_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
-let LOGS_DB: AutomationLog[] = [
-  {
-    id: 'log_1',
-    rule_id: 'rule_1',
-    rule_name: 'Auto-Fábrica: Productos Ganadores > 60% Margen',
-    target_url: 'http://127.0.0.1:8000/api/quick-create',
-    status: 'success',
-    status_code: 200,
-    response_time_ms: 124,
-    message: 'Proyecto de video short recibido y encolado en YouTube Automation.',
-    payload_summary: 'Producto: Cafetera Espresso OutIn ($64.99) · 62% Margen',
-    timestamp: new Date(Date.now() - 3600000 * 2).toISOString(),
-  },
-  {
-    id: 'log_2',
-    rule_id: 'rule_2',
-    rule_name: 'Alerta Outliers Vanta: Canales < 60d con > 15x',
-    target_url: 'https://discord.com/api/webhooks/mock-n8n-alert',
-    status: 'success',
-    status_code: 200,
-    response_time_ms: 210,
-    message: 'Webhook recibido y despachado exitosamente.',
-    payload_summary: 'Canal: Cronos Misterios AI (41 días) · Outlier 18.6x',
-    timestamp: new Date(Date.now() - 3600000 * 5).toISOString(),
-  },
-];
+const ALLOWED_TRIGGERS = new Set(['winning_products', 'breakout_channels', 'ad_spy', 'viral_sounds']);
+const ALLOWED_TARGETS = new Set(['youtube_automation', 'external_webhook']);
 
 export async function GET(request: NextRequest) {
   const user = await getAuthenticatedUser(request);
   if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
-  return NextResponse.json({
-    ok: true,
-    rules: RULES_DB,
-    recent_logs: LOGS_DB,
-    automation_engine_status: 'online',
-  });
+
+  try {
+    const [rules, logs] = await Promise.all([
+      db.automationRule.findMany({
+        where: { userId: user.id },
+        orderBy: { createdAt: 'desc' },
+      }),
+      db.automationLog.findMany({
+        where: { userId: user.id },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      }),
+    ]);
+
+    return NextResponse.json({
+      ok: true,
+      rules: rules.map(serializeRule),
+      recent_logs: logs.map(serializeLog),
+      automation_engine_status: 'online',
+    });
+  } catch (err: any) {
+    logError('automations:GET', err);
+    return NextResponse.json({ ok: false, error: err.message }, { status: 500 });
+  }
 }
 
 export async function POST(request: NextRequest) {
   const user = await getAuthenticatedUser(request);
   if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+
   try {
     const body = await request.json();
     const { action, rule_id, rule } = body;
 
     if (action === 'toggle' && rule_id) {
-      RULES_DB = RULES_DB.map((r) =>
-        r.id === rule_id ? { ...r, enabled: !r.enabled } : r
-      );
-      return NextResponse.json({ ok: true, rules: RULES_DB });
+      const existing = await db.automationRule.findFirst({ where: { id: rule_id, userId: user.id } });
+      if (!existing) return NextResponse.json({ ok: false, error: 'Regla no encontrada' }, { status: 404 });
+      const updated = await db.automationRule.update({
+        where: { id: rule_id },
+        data: { enabled: !existing.enabled },
+      });
+      return NextResponse.json({ ok: true, rule: serializeRule(updated) });
     }
 
     if (action === 'create' && rule) {
-      const newRule: AutomationRule = {
-        id: `rule_${Date.now()}`,
-        name: rule.name || 'Nueva Regla Automatizada',
-        enabled: true,
-        trigger_source: rule.trigger_source || 'winning_products',
-        condition_label: rule.condition_label || 'Condición personalizada',
-        target_type: rule.target_type || 'youtube_automation',
-        target_url:
-          rule.target_url ||
-          (rule.target_type === 'youtube_automation'
-            ? 'http://127.0.0.1:8000/api/quick-create'
-            : 'https://discord.com/api/webhooks/...'),
-        target_format: rule.target_format || 'short',
-        total_dispatches: 0,
-        last_dispatched_at: null,
-        created_at: new Date().toISOString(),
-      };
-      RULES_DB.unshift(newRule);
-      return NextResponse.json({ ok: true, rule: newRule, rules: RULES_DB });
+      const targetType = ALLOWED_TARGETS.has(rule.target_type) ? rule.target_type : 'youtube_automation';
+      const triggerSource = ALLOWED_TRIGGERS.has(rule.trigger_source) ? rule.trigger_source : 'winning_products';
+      let targetUrl = String(rule.target_url || '').trim();
+
+      if (!targetUrl) {
+        targetUrl = targetType === 'youtube_automation'
+          ? `${FACTORY_URL}/api/factory/ideas`
+          : '';
+      }
+
+      // SSRF guard también al crear reglas (no solo al despachar)
+      const ssrf = assertSafeOutboundUrl(targetUrl);
+      if (!ssrf.ok) {
+        return NextResponse.json(
+          { ok: false, error: `target_url rechazado por política SSRF: ${ssrf.reason}` },
+          { status: 400 }
+        );
+      }
+
+      const created = await db.automationRule.create({
+        data: {
+          userId: user.id,
+          name: String(rule.name || 'Nueva Regla Automatizada').slice(0, 140),
+          enabled: true,
+          triggerSource,
+          conditionLabel: String(rule.condition_label || 'Condición personalizada').slice(0, 200),
+          targetType,
+          targetUrl,
+          targetFormat: ['short', 'long'].includes(rule.target_format) ? rule.target_format : 'short',
+        },
+      });
+      return NextResponse.json({ ok: true, rule: serializeRule(created) });
     }
 
     if (action === 'delete' && rule_id) {
-      RULES_DB = RULES_DB.filter((r) => r.id !== rule_id);
-      return NextResponse.json({ ok: true, rules: RULES_DB });
+      const deleted = await db.automationRule.deleteMany({
+        where: { id: rule_id, userId: user.id },
+      });
+      if (deleted.count === 0) {
+        return NextResponse.json({ ok: false, error: 'Regla no encontrada' }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true });
     }
 
-    return NextResponse.json({ ok: true, rules: RULES_DB });
+    return NextResponse.json({ ok: false, error: 'Acción desconocida' }, { status: 400 });
   } catch (err: any) {
-    logError('automations:route-error', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    logError('automations:POST', err);
+    return NextResponse.json({ ok: false, error: err.message }, { status: 500 });
   }
+}
+
+function serializeRule(r: {
+  id: string; name: string; enabled: boolean; triggerSource: string;
+  conditionLabel: string; targetType: string; targetUrl: string;
+  targetFormat: string; totalDispatches: number; lastDispatchedAt: Date | null; createdAt: Date;
+}) {
+  return {
+    id: r.id,
+    name: r.name,
+    enabled: r.enabled,
+    trigger_source: r.triggerSource,
+    condition_label: r.conditionLabel,
+    target_type: r.targetType,
+    target_url: r.targetUrl,
+    target_format: r.targetFormat,
+    total_dispatches: r.totalDispatches,
+    last_dispatched_at: r.lastDispatchedAt?.toISOString() || null,
+    created_at: r.createdAt.toISOString(),
+  };
+}
+
+function serializeLog(l: {
+  id: string; ruleId: string | null; ruleName: string; targetUrl: string;
+  status: string; statusCode: number | null; responseTimeMs: number | null;
+  message: string; payloadSummary: string; createdAt: Date;
+}) {
+  return {
+    id: l.id,
+    rule_id: l.ruleId,
+    rule_name: l.ruleName,
+    target_url: l.targetUrl,
+    status: l.status,
+    status_code: l.statusCode,
+    response_time_ms: l.responseTimeMs,
+    message: l.message,
+    payload_summary: l.payloadSummary,
+    timestamp: l.createdAt.toISOString(),
+  };
 }

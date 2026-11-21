@@ -70,7 +70,7 @@ export function AutomationsView() {
   const [newRuleTrigger, setNewRuleTrigger] = useState<string>('winning_products');
   const [newRuleCondition, setNewRuleCondition] = useState<string>('Margen >= 50%');
   const [newRuleTargetType, setNewRuleTargetType] = useState<'youtube_automation' | 'external_webhook'>('youtube_automation');
-  const [newRuleUrl, setNewRuleUrl] = useState<string>('http://127.0.0.1:8000/api/quick-create');
+  const [newRuleUrl, setNewRuleUrl] = useState<string>('http://127.0.0.1:8000/api/factory/ideas');
 
   const { status: aiStatus } = useAIStatus();
   const { toast } = useToast();
@@ -333,7 +333,7 @@ export function AutomationsView() {
                     setNewRuleTargetType(val);
                     setNewRuleUrl(
                       val === 'youtube_automation'
-                        ? 'http://127.0.0.1:8000/api/quick-create'
+                        ? 'http://127.0.0.1:8000/api/factory/ideas'
                         : 'https://discord.com/api/webhooks/...'
                     );
                   }}
