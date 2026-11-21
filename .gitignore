@@ -61,3 +61,6 @@ db/*.db-*
 # Sandbox / agent artifacts
 tool-results/
 agent-ctx/
+
+# Provider settings (non-secret config) — keep out of the repo to avoid churn
+.provider-settings.json

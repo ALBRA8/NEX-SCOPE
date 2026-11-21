@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAuthenticatedUser } from '@/lib/auth';
 import { logError } from '@/lib/errors';
 
 export interface SchedulerConfig {
@@ -35,7 +36,9 @@ let SCHEDULER_STATE: SchedulerConfig = {
   },
 };
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const user = await getAuthenticatedUser(request);
+  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   return NextResponse.json({
     ok: true,
     config: SCHEDULER_STATE,
@@ -44,6 +47,8 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const user = await getAuthenticatedUser(request);
+  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   try {
     const body = await request.json();
     const { action, updates } = body;

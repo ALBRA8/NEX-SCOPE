@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAuthenticatedUser } from '@/lib/auth';
 import { logError } from '@/lib/errors';
 
 export interface AutomationRule {
@@ -98,7 +99,9 @@ let LOGS_DB: AutomationLog[] = [
   },
 ];
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const user = await getAuthenticatedUser(request);
+  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   return NextResponse.json({
     ok: true,
     rules: RULES_DB,
@@ -108,6 +111,8 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const user = await getAuthenticatedUser(request);
+  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   try {
     const body = await request.json();
     const { action, rule_id, rule } = body;

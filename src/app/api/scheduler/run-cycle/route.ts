@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAuthenticatedUser } from '@/lib/auth';
 import { logError } from '@/lib/errors';
 import { TOP_AFFILIATE_OFFERS } from '@/app/api/affiliate-offers/route';
 
 export async function POST(request: NextRequest) {
+  const user = await getAuthenticatedUser(request);
+  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   const startMs = Date.now();
   try {
     const body = await request.json().catch(() => ({}));

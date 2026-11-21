@@ -1,13 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAuthenticatedUser } from '@/lib/auth';
+import { assertSafeOutboundUrl } from '@/lib/ssrf';
 import { logError } from '@/lib/errors';
 
 export async function POST(request: NextRequest) {
+  const user = await getAuthenticatedUser(request);
+  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   const startTime = Date.now();
   try {
     const body = await request.json();
     const { rule_id, rule_name, target_url, payload } = body;
 
     const url = target_url || 'http://127.0.0.1:8000/api/quick-create';
+
+    // SSRF guard (Bloque 1): bloquea IPs privadas/link-local/metadata y
+    // protocolos no-http. Única excepción: la fábrica local en :8000.
+    const ssrf = assertSafeOutboundUrl(url);
+    if (!ssrf.ok) {
+      return NextResponse.json(
+        { ok: false, error: `Destino rechazado por política SSRF: ${ssrf.reason}` },
+        { status: 400 }
+      );
+    }
     const samplePayload = payload || {
       source: 'nex_scope_automation_engine',
       event: 'winning_lead_detected',

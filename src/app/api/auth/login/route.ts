@@ -8,6 +8,7 @@ import {
   setAuthCookie,
 } from '@/lib/auth';
 import { safeErrorMessage, logError } from '@/lib/errors';
+import { rateLimit, clientIpFrom } from '@/lib/rate-limit';
 
 // A precomputed dummy hash used to run bcrypt when the user is not found.
 // This keeps the response time roughly constant whether the email exists or
@@ -33,6 +34,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: 'Email y contraseña son obligatorios' },
         { status: 400 }
+      );
+    }
+
+    // Rate limit: 5 intentos / 15 min por IP+email (mitigación de fuerza bruta).
+    const rl = rateLimit(
+      `login:${clientIpFrom(request.headers)}:${email.trim().toLowerCase()}`,
+      5,
+      15 * 60_000
+    );
+    if (!rl.allowed) {
+      logError('auth:login-rate-limited', new Error(`rate limited ip=${clientIpFrom(request.headers)}`));
+      return NextResponse.json(
+        { success: false, error: `Demasiados intentos. Reintentá en ${rl.retryAfterSec} segundos.` },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
       );
     }
 

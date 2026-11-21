@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { hashPassword, signToken, setAuthCookie } from '@/lib/auth';
 import { safeErrorMessage, logError } from '@/lib/errors';
+import { rateLimit, clientIpFrom } from '@/lib/rate-limit';
 
 // Max password length to prevent DoS via huge bcrypt inputs.
 const MAX_PASSWORD_LENGTH = 1024;
@@ -19,6 +20,19 @@ export async function POST(request: NextRequest) {
       );
     }
     const { name, email, password } = body;
+
+    // Rate limit: 5 registros / 15 min por IP (mitigación de spam).
+    const rl = rateLimit(
+      `register:${clientIpFrom(request.headers)}`,
+      5,
+      15 * 60_000
+    );
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { success: false, error: `Demasiados registros desde esta IP. Reintentá en ${rl.retryAfterSec} segundos.` },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      );
+    }
 
     if (
       !email ||

@@ -10,7 +10,7 @@
  */
 
 import { db } from '@/lib/db';
-import { readFile } from 'fs/promises';
+import { readFile, writeFile } from 'fs/promises';
 import path from 'path';
 
 export interface ProviderConfig {
@@ -26,6 +26,49 @@ export interface ProviderConfig {
 
 const SETTINGS_FILE = path.join(process.cwd(), '.provider-settings.json');
 
+const ALLOWED_PROVIDERS = new Set(['groq', 'nvidia', 'openai', 'zai']);
+
+/**
+ * Guarda la configuración del proveedor. La API key SOLO se persiste en
+ * la tabla Setting; el archivo .provider-settings.json recibe el resto
+ * de los parámetros (no secretos). Si el archivo no puede escribirse
+ * (filesystem read-only), seguimos — la DB tiene todo lo esencial.
+ */
+export async function saveProviderSettings(config: ProviderConfig): Promise<void> {
+  const nonSecret = {
+    provider: config.provider,
+    base_url: config.base_url,
+    model: config.model,
+    temperature: config.temperature,
+    top_p: config.top_p,
+    max_tokens: config.max_tokens,
+    timeout: config.timeout,
+  };
+  try {
+    await writeFile(SETTINGS_FILE, JSON.stringify(nonSecret, null, 2), 'utf-8');
+  } catch {
+    // archivo opcional
+  }
+
+  if (config.api_key) {
+    const dbKey =
+      config.provider === 'groq'
+        ? 'GROQ_API_KEY'
+        : config.provider === 'nvidia'
+          ? 'NVIDIA_API_KEY'
+          : config.provider === 'openai'
+            ? 'OPENAI_API_KEY'
+            : null;
+    if (dbKey) {
+      await db.setting.upsert({
+        where: { key: dbKey },
+        update: { value: config.api_key },
+        create: { key: dbKey, value: config.api_key },
+      });
+    }
+  }
+}
+
 const DEFAULT_CONFIG: ProviderConfig = {
   provider: 'groq',
   base_url: 'https://api.groq.com/openai/v1',
@@ -38,48 +81,50 @@ const DEFAULT_CONFIG: ProviderConfig = {
 };
 
 export async function getActiveProviderConfig(): Promise<ProviderConfig> {
-  // 1. Intentar leer de archivo .provider-settings.json
+  // 1. Configuración NO secreta desde .provider-settings.json
+  //    (provider/base_url/model/params). La API key NUNCA se guarda acá —
+  //    vive solo en la tabla Setting. Esto evita filtrar la clave si el
+  //    archivo es commiteado por accidente o leído por un path traversal.
+  let fileConfig: Partial<ProviderConfig> = {};
+  let fileProvider: ProviderConfig['provider'] | null = null;
   try {
     const data = await readFile(SETTINGS_FILE, 'utf-8');
     const parsed = JSON.parse(data);
-    if (parsed.api_key) return { ...DEFAULT_CONFIG, ...parsed };
+    if (parsed && typeof parsed === 'object') {
+      fileConfig = {
+        base_url: parsed.base_url,
+        model: parsed.model,
+        temperature: parsed.temperature,
+        top_p: parsed.top_p,
+        max_tokens: parsed.max_tokens,
+        timeout: parsed.timeout,
+      };
+      fileProvider = ALLOWED_PROVIDERS.has(parsed.provider) ? parsed.provider : null;
+    }
   } catch {
     // Si no existe, revisar base de datos y entorno
   }
 
-  // 2. Intentar leer de tabla Setting (DB)
+  // 2. API key desde tabla Setting (fuente única de secretos)
   try {
-    const dbGroq = await db.setting.findUnique({ where: { key: 'GROQ_API_KEY' } });
-    if (dbGroq?.value) {
-      return {
-        ...DEFAULT_CONFIG,
-        provider: 'groq',
-        base_url: 'https://api.groq.com/openai/v1',
-        model: 'llama-3.3-70b-versatile',
-        api_key: dbGroq.value,
-      };
-    }
+    const keyByProvider: Record<string, string> = {
+      groq: (await db.setting.findUnique({ where: { key: 'GROQ_API_KEY' } }))?.value || '',
+      nvidia: (await db.setting.findUnique({ where: { key: 'NVIDIA_API_KEY' } }))?.value || '',
+      openai: (await db.setting.findUnique({ where: { key: 'OPENAI_API_KEY' } }))?.value || '',
+    };
 
-    const dbNvidia = await db.setting.findUnique({ where: { key: 'NVIDIA_API_KEY' } });
-    if (dbNvidia?.value) {
-      return {
-        ...DEFAULT_CONFIG,
-        provider: 'nvidia',
-        base_url: 'https://integrate.api.nvidia.com/v1',
-        model: 'z-ai/glm-5.3-flash',
-        api_key: dbNvidia.value,
-      };
+    // Prioridad: provider guardado en archivo (si tiene key) → groq → nvidia → openai
+    if (fileProvider && keyByProvider[fileProvider]) {
+      return { ...DEFAULT_CONFIG, ...fileConfig, provider: fileProvider, api_key: keyByProvider[fileProvider] };
     }
-
-    const dbOpenAI = await db.setting.findUnique({ where: { key: 'OPENAI_API_KEY' } });
-    if (dbOpenAI?.value) {
-      return {
-        ...DEFAULT_CONFIG,
-        provider: 'openai',
-        base_url: 'https://api.openai.com/v1',
-        model: 'gpt-4o-mini',
-        api_key: dbOpenAI.value,
-      };
+    if (keyByProvider.groq) {
+      return { ...DEFAULT_CONFIG, ...fileConfig, provider: 'groq', base_url: fileConfig.base_url || 'https://api.groq.com/openai/v1', model: fileConfig.model || 'llama-3.3-70b-versatile', api_key: keyByProvider.groq };
+    }
+    if (keyByProvider.nvidia) {
+      return { ...DEFAULT_CONFIG, ...fileConfig, provider: 'nvidia', base_url: fileConfig.base_url || 'https://integrate.api.nvidia.com/v1', model: fileConfig.model || 'z-ai/glm-5.3-flash', api_key: keyByProvider.nvidia };
+    }
+    if (keyByProvider.openai) {
+      return { ...DEFAULT_CONFIG, ...fileConfig, provider: 'openai', base_url: fileConfig.base_url || 'https://api.openai.com/v1', model: fileConfig.model || 'gpt-4o-mini', api_key: keyByProvider.openai };
     }
   } catch {
     // ignorar fallo de DB
