@@ -560,3 +560,87 @@ Stage Summary:
 - Server running on port 3000 via PM2 (persistent)
 - Auth API routes (register/login) working
 - App accessible through preview URL
+
+---
+
+# Auditoría de producción — 5 bloques (2026-11-21)
+
+## BLOQUE 1 — SEGURIDAD ✅ (commit: security(block-1))
+
+- **Auth 401** agregado a: PUT/GET /api/provider-settings, GET/PUT /api/agent-identity,
+  GET/POST /api/scheduler, POST /api/scheduler/run-cycle, GET/POST /api/automations,
+  POST /api/automations/dispatch. Públicas: /, /api, /api/health, /api/version,
+  /api/auth/*, /api/cazador-download.
+- **provider-settings**: base_url contra lista blanca (groq/nvidia/openai/z.ai);
+  API key solo en tabla Setting; .provider-settings.json sin secretos + gitignore;
+  providers.ts reescrito (saveProviderSettings + lectura combinada archivo/DB/env).
+- **SSRF**: nuevo src/lib/ssrf.ts (assertSafeOutboundUrl) — bloquea protocolos no-http,
+  10/8, 172.16/12, 192.168/16, 169.254/16, ::1, fc00::/7, hostnames .local/.internal,
+  userinfo. Excepción única documentada: fábrica :8000.
+- **Rate limit**: src/lib/rate-limit.ts (fixed-window + sweep). Login 5/15min por
+  IP+email; register 5/15min por IP. 429 + Retry-After.
+
+## BLOQUE 2 — DATOS FALSOS ELIMINADOS ✅ (commit: data-honesty(block-2))
+
+- getFallbackProducts/Sounds/BreakoutChannels, getMockAds y getFallbackAnalysis
+  eliminados por completo. Sin IA → 503 { ok:false, source:'unavailable' }.
+- source:'ai_estimate' normalizado en 11 rutas IA. Nuevo AiEstimateBadge
+  ("Estimación IA — no es dato medido") integrado en ProductSpy, AdSpy,
+  BreakoutChannels, ThumbnailHeatmap con error-state + Reintentar.
+- README reescrito: sección "Fuentes de datos" (real vs estimación vs plantilla),
+  tabla de 21 vistas, listado de endpoints públicos/auth/rate-limited.
+- Pendiente: el resto de las ~21 vistas podrían mostrar el badge de forma más
+  granular (las principales ya lo hacen vía AIModeBanner + badges añadidos).
+
+## BLOQUE 3 — SCHEDULER/AUTOMATIONS REALES ✅ (commit: scheduler(block-3))
+
+- Modelos Prisma: SchedulerConfig, AutomationRule, AutomationLog (userId,
+  contadores en 0). Estado en memoria eliminado.
+- Worker: scripts/scheduler-worker.js (heartbeat + ciclos por frecuencia).
+  UI muestra "Programador detenido — worker no activo" sin heartbeat <5min.
+- run-cycle real: catálogo del usuario (rotación, nicho preferido), fábrica
+  configurable FACTORY_URL, POST /api/factory/ideas {"idea"}, ciclo 'failed' +
+  reintento 15min si la fábrica no responde. Modo 'ecommerce' eliminado.
+- dispatch: isMock/'Payload emulado'/'Webhook simulado' eliminados; log 'failed'
+  con código real persistido. /api/quick-create → /api/factory/ideas.
+
+## BLOQUE 4 — AFILIADOS ✅ (commit: affiliates(block-4))
+
+- Catálogo editable CRUD (AffiliateOffer con userId). Plantillas iniciales
+  marcadas is_template:true con gravity/EPC ilustrativos y catalog_note
+  explícito. SSRF guard en URLs. run-cycle consume este catálogo.
+
+## BLOQUE 5 — CALIDAD ✅ (commit: quality(block-5))
+
+- eslint 0 (scripts/** ignorados + SettingsView fix documentado).
+- prisma generate resuelve memory.ts (verificado tras modelos nuevos).
+- turbopack.root → process.cwd() (sin él, falla por bun.lock del padre;
+  documentado). Standalone vuelve a .next/standalone/server.js.
+- Versiones: /api y /api/version leen package.json (0.4.0) vía fs;
+  ZIP de CAZADOR deriva de la versión del manifest con fallback glob.
+- Repo: .zscripts/, download/*.ZIP/PDF, worklog-new.md fuera del tracking
+  (worklog-new fusionado como apéndice). .gitignore actualizado.
+- .env.example completo con marcado [OBLIGATORIA-PROD]/[OPCIONAL].
+- scripts/e2e_hardening.py: **39 PASS / 0 FAIL** contra build de producción
+  (12 rutas 401, 6 SSRF, scheduler persistencia+stats 0+stopped, rate limit
+  429, run-cycle honesto, CRUD afiliados + SSRF en URLs).
+
+## Verificación final
+
+| Check | Resultado |
+|---|---|
+| npm run lint | 0 errores |
+| npm run typecheck | 0 errores |
+| npm run build | ✓ Compiled successfully (13.4s) |
+| e2e_hardening.py | 39 PASS / 0 FAIL |
+
+## No se pudo hacer y por qué
+
+- **Turbopack sin turbopack.root**: falla ("Could not find the Next.js package")
+  por el bun.lock en el directorio padre del sandbox. Se dejó root:cwd +
+  comentario explicando el workaround y el fix permanente (mover el proyecto
+  a un directorio sin lockfiles padres o eliminar el bun.lock del padre).
+- **Worker corriendo en el sandbox**: los procesos mueren entre invocaciones
+  del shell. El worker está implementado y testeado lógicamente, pero su
+  verificación en ejecución continua corresponde al entorno de deploy real
+  (PM2/systemd/bat), donde los launchers lo arrancan junto al servidor.
