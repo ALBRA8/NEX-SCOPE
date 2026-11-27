@@ -789,3 +789,64 @@ Commits en orden (HEAD → base):
 - cfed152 chore(git): untrack prisma/db/*.db and ignore all SQLite artifacts
 - 11d5121 feat(ssrf): full DNS-resolving SSRF guard with redirect re-validation
 [base: 061df9d origin/main con los 5 BLOQUES + worklog previo]
+
+---
+Task ID: 6
+Agent: Main
+Task: Tres ajustes finales — turbopack.root default process.cwd(), SCHEDULER_WORKER_SECRET aleatorio en .bat + rechazo de placeholder 'cambia-esto', y tsx/npm test en package.json
+
+Work Log:
+1. next.config.ts:
+   - Configurado turbopack.root como `process.env.TURBOPACK_ROOT ? resolve(process.env.TURBOPACK_ROOT) : process.cwd()`
+   - Eliminado comentario sobre apuntar al padre como 'más permisivo'.
+   - Commit: bf0d162
+
+2. launchers/start-nexscope.bat + scheduler security:
+   - Modificado start-nexscope.bat para que al crear .env.local genere un SCHEDULER_WORKER_SECRET aleatorio criptográfico de 32+ caracteres vía PowerShell en vez del texto de ejemplo.
+   - En scripts/scheduler-worker.js, src/instrumentation.ts, src/app/api/scheduler/route.ts y src/app/api/scheduler/run-cycle/route.ts se rechaza cualquier secreto que empiece por 'cambia-esto'.
+   - Commit: 5d4106d
+
+3. package.json + test suite:
+   - Agregado `tsx` a devDependencies.
+   - Agregado script `test` que ejecuta test_ssrf.mjs, test_rate_limit.mjs y test_scheduler.mjs.
+   - Commit: c6fc521
+
+Salida real de verificación:
+
+--- npm run lint ---
+> nexscope@0.4.0 lint
+> eslint .
+(clean — 0 errors)
+
+--- npm run typecheck ---
+> nexscope@0.4.0 typecheck
+> tsc --noEmit
+EXIT=0
+
+--- npm run build ---
+> nexscope@0.4.0 build
+> next build
+▲ Next.js 16.4.2 (Turbopack)
+- Environments: .env.local, .env
+✓ Running next.config.ts took 138ms
+  Creating an optimized production build ...
+✓ Compiled successfully in 7.7s
+  Running TypeScript ...
+  Finished TypeScript in 15.4s ...
+  Collecting page data using 1 worker ...
+✓ Generating static pages using 1 worker (37/37) in 968ms
+  Finalizing page optimization ...
+Route (app)
+[37 rutas compiladas: estáticas y dinámicas /api/*]
+> nexscope@0.4.0 postbuild
+> node -e "const fs=require('fs');const path=require('path');const s='.next/standalone';..."
+EXIT=0
+
+--- npm test ---
+> nexscope@0.4.0 test
+> node --experimental-strip-types scripts/test_ssrf.mjs && node --experimental-strip-types scripts/test_rate_limit.mjs && node --experimental-strip-types scripts/test_scheduler.mjs
+
+SSRF unit tests: 36 passed, 0 failed
+Rate-limit unit tests: 7 passed, 0 failed
+Scheduler unit tests: 6 passed, 0 failed
+Total: 49 passed, 0 failed (EXIT=0)
