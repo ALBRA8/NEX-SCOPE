@@ -10,6 +10,7 @@
     "start:win": "node -e \"const fs=require('fs');const p=require('path');const s='.next/standalone';const sub=p.join(s,'NEX-SCOPE');const f=fs.existsSync(p.join(sub,'server.js'))?p.join(sub,'server.js'):p.join(s,'server.js');require('child_process').spawn('node',[f],{stdio:'inherit',env:{...process.env,NODE_ENV:'production'}}).on('exit',c=>process.exit(c))\"",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types scripts/test_ssrf.mjs && node --experimental-strip-types scripts/test_rate_limit.mjs && node --experimental-strip-types scripts/test_scheduler.mjs",
     "postinstall": "prisma generate",
     "db:push": "prisma db push",
     "db:generate": "prisma generate",
@@ -83,6 +84,7 @@
     "eslint": "^9",
     "eslint-config-next": "^16.1.1",
     "tailwindcss": "^4",
+    "tsx": "^4.23.15",
     "tw-animate-css": "^1.3.5",
     "typescript": "^5"
   }
