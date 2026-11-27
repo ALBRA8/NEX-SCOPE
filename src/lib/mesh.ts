@@ -64,7 +64,10 @@ export const CAZADOR_WEBHOOK_SECRET_ENV = 'CAZADOR_WEBHOOK_SECRET';
  */
 export function getCazadorWebhookSecret(): string | undefined {
   const v = process.env[CAZADOR_WEBHOOK_SECRET_ENV];
-  return v && v.length > 0 ? v : undefined;
+  if (!v || v.length === 0 || v.startsWith('cambia-esto')) {
+    return undefined;
+  }
+  return v;
 }
 
 /**

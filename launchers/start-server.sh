@@ -34,10 +34,18 @@ if [ -f .env.local ]; then
   set +a
 fi
 
-if [ -z "${SCHEDULER_WORKER_SECRET}" ] || [ "${#SCHEDULER_WORKER_SECRET}" -lt 16 ]; then
-  echo "[start-server] ERROR: SCHEDULER_WORKER_SECRET missing or too short (need >= 16 chars)."
+if [ -z "${SCHEDULER_WORKER_SECRET}" ] || [ "${#SCHEDULER_WORKER_SECRET}" -lt 16 ] || [[ "${SCHEDULER_WORKER_SECRET}" == cambia-esto* ]]; then
+  echo "[start-server] ERROR: SCHEDULER_WORKER_SECRET missing, too short (need >= 16 chars), or placeholder."
   echo "[start-server] Set it in .env.local or your environment before running this script."
   exit 1
+fi
+
+if [ "${NODE_ENV}" = "production" ]; then
+  if [ -z "${JWT_SECRET}" ] || [ "${#JWT_SECRET}" -lt 32 ] || [[ "${JWT_SECRET}" == cambia-esto* ]] || [ "${JWT_SECRET}" = "build-placeholder" ]; then
+    echo "[start-server] ERROR: JWT_SECRET missing, too short (<32 chars), or placeholder in production."
+    echo "[start-server] Generate a secure random secret with: openssl rand -hex 32"
+    exit 1
+  fi
 fi
 
 PORT="${PORT:-3000}"

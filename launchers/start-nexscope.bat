@@ -71,17 +71,22 @@ cd /d "%INSTALL_DIR%"
 REM --- 4. Crear .env.local si no existe ---
 if not exist ".env.local" (
     echo.
-    echo [..] Generando SCHEDULER_WORKER_SECRET aleatorio (32+ caracteres) y creando .env.local...
+    echo [..] Generando secretos aleatorios (JWT_SECRET y SCHEDULER_WORKER_SECRET) y creando .env.local...
     set "RAND_SECRET="
     for /f "usebackq delims=" %%S in (`powershell -NoProfile -Command "[System.Guid]::NewGuid().ToString('N') + [System.Guid]::NewGuid().ToString('N')"` ) do set "RAND_SECRET=%%S"
     if not defined RAND_SECRET (
         for /f "usebackq delims=" %%S in (`powershell -NoProfile -Command "$b = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { '{0:x2}' -f $_ })"` ) do set "RAND_SECRET=%%S"
     )
+    set "RAND_JWT="
+    for /f "usebackq delims=" %%J in (`powershell -NoProfile -Command "[System.Guid]::NewGuid().ToString('N') + [System.Guid]::NewGuid().ToString('N')"` ) do set "RAND_JWT=%%J"
+    if not defined RAND_JWT (
+        for /f "usebackq delims=" %%J in (`powershell -NoProfile -Command "$b = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { '{0:x2}' -f $_ })"` ) do set "RAND_JWT=%%J"
+    )
     (
         echo # Configuracion de NEX-SCOPE
         echo NEXT_PUBLIC_APP_URL=http://localhost:3000
         echo DATABASE_URL=file:./db/custom.db
-        echo JWT_SECRET=cambia-esto-por-una-cadena-aleatoria-larga-y-secreta-1234567890
+        echo JWT_SECRET=!RAND_JWT!
         echo JWT_EXPIRES_IN=7d
         echo.
         echo # YouTube Data API v3
@@ -96,16 +101,14 @@ if not exist ".env.local" (
         echo # Factory URL ^(FastAPI local^)
         echo FACTORY_URL=http://127.0.0.1:8000
     ) > .env.local
-    echo [OK] .env.local creado con secreto aleatorio.
+    echo [OK] .env.local creado con secretos aleatorios seguros.
     echo.
     echo ============================================================
     echo   AVISO IMPORTANTE
     echo ============================================================
-    echo  Edita .env.local y completa:
+    echo  Edita .env.local si deseas agregar:
     echo   - YOUTUBE_API_KEY
-    echo   - JWT_SECRET ^(aleatorio 32+ chars^)
-    echo   - SCHEDULER_WORKER_SECRET ^(aleatorio 16+ chars^)
-    echo  Sin SCHEDULER_WORKER_SECRET el scheduler worker no arranca.
+    echo  (JWT_SECRET y SCHEDULER_WORKER_SECRET ya fueron generados aleatoriamente)
     echo ============================================================
     echo.
     notepad .env.local

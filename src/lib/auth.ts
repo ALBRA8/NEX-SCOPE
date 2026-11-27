@@ -36,10 +36,26 @@ function resolveJwtSecret(): string {
     // Dev-only — clearly marked, not a security risk in non-prod
     return 'dev-only-insecure-secret-do-not-use-in-production';
   }
-  // Enforce minimum length in production to prevent weak secrets
-  if (process.env.NODE_ENV === 'production' && secret.length < 32) {
-    throw new Error('JWT_SECRET must be at least 32 characters in production.');
+
+  // Refuse placeholder secrets in any environment
+  if (secret.startsWith('cambia-esto')) {
+    throw new Error(
+      'JWT_SECRET cannot be a placeholder starting with "cambia-esto". Generate a secure random secret (e.g. `openssl rand -hex 32`).'
+    );
   }
+
+  // Enforce strict production requirements: minimum length and refuse build-placeholder
+  if (process.env.NODE_ENV === 'production') {
+    if (secret === 'build-placeholder') {
+      throw new Error(
+        'JWT_SECRET cannot be "build-placeholder" in production. Set a real secret in production environment.'
+      );
+    }
+    if (secret.length < 32) {
+      throw new Error('JWT_SECRET must be at least 32 characters in production.');
+    }
+  }
+
   return secret;
 }
 

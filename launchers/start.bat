@@ -18,12 +18,13 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-:: 2. Crear .env y .env.local si no existen
+:: 2. Crear .env y .env.local si no existen con secretos aleatorios
 if not exist ".env" (
     if exist ".env.example" copy ".env.example" ".env" >nul
 )
 if not exist ".env.local" (
     if exist ".env.example" copy ".env.example" ".env.local" >nul
+    powershell -NoProfile -Command "$jwt = [System.Guid]::NewGuid().ToString('N') + [System.Guid]::NewGuid().ToString('N'); $worker = [System.Guid]::NewGuid().ToString('N') + [System.Guid]::NewGuid().ToString('N'); $c = Get-Content '.env.local'; $c = $c -replace '^JWT_SECRET=.*', ('JWT_SECRET=' + $jwt); $c = $c -replace '^SCHEDULER_WORKER_SECRET=.*', ('SCHEDULER_WORKER_SECRET=' + $worker); Set-Content '.env.local' $c" >nul 2>nul
 )
 
 :: 3. Instalar node_modules si no existen
