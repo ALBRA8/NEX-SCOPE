@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { hashPassword, signToken, setAuthCookie } from '@/lib/auth';
 import { safeErrorMessage, logError } from '@/lib/errors';
-import { rateLimit, clientIpFrom } from '@/lib/rate-limit';
+import { rateLimitAuth } from '@/lib/rate-limit';
 
 // Max password length to prevent DoS via huge bcrypt inputs.
 const MAX_PASSWORD_LENGTH = 1024;
@@ -43,6 +43,24 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: 'Email y contraseña son obligatorios' },
         { status: 400 }
+      );
+    }
+
+    // Rate limit: 5 registrations per 15 minutes per (IP, email).
+    // Prevents automated account farming from a single IP, and caps
+    // repeated attempts to register the same email.
+    const rl = rateLimitAuth(request, 'register', email);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { success: false, error: `Demasiados registros. Reintenta en ${rl.retryAfterSec}s.` },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(rl.retryAfterSec),
+            'X-RateLimit-Limit': String(rl.limit),
+            'X-RateLimit-Remaining': '0',
+          },
+        }
       );
     }
 
