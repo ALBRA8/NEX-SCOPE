@@ -684,3 +684,108 @@ Stage Summary:
 - DB destrackeado de git con .gitignore robusto.
 - Rate limit con TRUST_PROXY awareness.
 - memory.ts compila con cliente Prisma generado (Punto 6 confirmado via tsc EXIT=0).
+
+---
+Post-rebase verification (commit b42fce0):
+
+Después de rebasar los 6 commits de audit-4 sobre origin/main (que
+contiene los 5 BLOQUES + fixes de launchers + worklog previo), varios
+archivos necesitaron reconciliación porque BLOQUE 1-5 tenía
+implementaciones parciales de los mismos features que audit-4 upgrading:
+
+1. prisma/schema.prisma: BLOQUE 4 (affiliate-offers CRUD) y BLOQUE 3
+   (automations persistidas) referenciaban modelos Prisma que no estaban
+   en el schema (AffiliateOffer, AutomationRule). Ambos agregados con
+   userId cascade + indexes.
+
+2. prisma/db/custom.db: el archivo estaba trackeado desde commits de
+   BLOQUE 1/3 — las reglas de .gitignore de audit-4 no aplicaban a
+   archivos ya trackeados. Ejecutado `git rm --cached prisma/db/custom.db`
+   ahora sí está destrackeado + ignorado.
+
+3. SSRF API cambio: BLOQUE 1 tenía `assertSafeOutboundUrl(url)` retornando
+   `{ ok, reason, safeUrl, isFactory }` (sync). Audit-4 la hace async
+   retornando `Promise<URL>` (lanza UnsafeUrlError). Convertidas todas
+   las llamadas sync (affiliate-offers, automations/route) a await +
+   try/catch.
+
+4. src/app/api/automations/dispatch/route.ts: leftover references a
+   `log.id, log.ruleId, log.ruleName` (de BLOQUE 3 que persistía logs
+   via Prisma) no existían en mi version que retorna el dispatchLog
+   object directamente. Limpiado.
+
+5. src/app/api/auth/register/route.ts: BLOQUE 1 tenía un bloque
+   rate-limit usando `rateLimit()` + `clientIpFrom()` exports que ya no
+   existen en mi rate-limit.ts (que usa `rateLimitAuth()` wrapper).
+   Eliminado el bloque duplicado, dejando solo el de audit-4.
+
+6. src/app/api/scheduler/route.ts: duplicate `import { db } from '@/lib/db'`
+   (mio + BLOQUE 3) y leftover `getOrCreateConfig(user.id)` (función de
+   BLOQUE 3 que no existe en mi scheduler.ts). Limpiado.
+
+7. src/app/api/scheduler/run-cycle/route.ts: import `TOP_AFFILIATE_OFFERS`
+   de affiliate-offers/route.ts — BLOQUE 4 eliminó ese export y migró a
+   AffiliateOffer Prisma model. Refactorizado run-cycle para hacer
+   db.affiliateOffer.findMany({ where: { userId } }) y agarrar la top
+   offer del catalogo editable del usuario. Si la offer es isTemplate,
+   el source del opportunity es 'ai_estimate' (badge en UI).
+
+8. next.config.ts: BLOQUE 5 había cambiado turbopack.root de
+   `resolve(process.cwd(), "..")` a `resolve(process.cwd())`. Esto
+   rompe el build en environments donde `next` está hoisted a un
+   parent node_modules (como este sandbox). Revertido a la forma
+   `resolve(process.cwd(), "..")` que es estrictamente más permisiva
+   (funciona tanto en setups hoisted como locales).
+
+Salida real de verificación post-rebase:
+
+--- npx prisma generate ---
+Prisma schema loaded from prisma/schema.prisma
+✔ Generated Prisma Client (v6.19.3) to ./../node_modules/@prisma/client
+
+--- npm run lint ---
+> nexscope@0.4.0 lint
+> eslint .
+(clean — 0 errors. BLOQUE 5 ya había fixado los 4 pre-existing errors.)
+
+--- npx tsc --noEmit ---
+EXIT=0
+
+--- npm run build ---
+▲ Next.js 16.3.8 (Turbopack)
+✓ Running next.config.ts took 25ms
+  Creating an optimized production build ...
+✓ Compiled successfully
+[lista completa de rutas /api/* incluyendo las nuevas /api/scheduler/test-webhook]
+> nexscope@0.4.0 postbuild
+> [postbuild script copy .next/static + public to standalone]
+EXIT=0
+
+--- scripts/test_ssrf.mjs ---
+SSRF unit tests: 36 passed, 0 failed
+
+--- scripts/test_rate_limit.mjs ---
+Rate-limit unit tests: 7 passed, 0 failed
+
+--- scripts/test_scheduler.mjs ---
+Scheduler unit tests: 6 passed, 0 failed
+
+--- scripts/e2e_hardening.py ---
+Block 1 (worker real): 1.1, 1.2, 1.3 PASS
+Block 2 (webhook notification): 2.1, 2.2, 2.3, 2.4 PASS
+Block 3 (SSRF completo): 3.1 (metadata 169.254.169.254), 3.2 (RFC1918 10.0.0.1), 3.3 (::ffff:127.0.0.1) PASS
+Block 4 (DB en repo): 4.1 gitignore PASS (post `git rm --cached`)
+Block 5 (rate limit): 5.1 6th login → 429 PASS
+Block 6 (memory.ts): informational (tsc EXIT=0 confirmado arriba)
+Summary: 12 PASS / 0 FAIL / 0 SKIP
+
+Commits en orden (HEAD → base):
+- b42fce0 fix(rebase): integrate audit-4 with BLOQUE 1-5 schemas + async SSRF
+- 267b1d3 docs(worklog): audit-4 followup — 6 points + verification output
+- 6cae922 test(e2e): hardening suite covering all 6 audit-4 points
+- 4c9faeb feat(scheduler): controlled notifyWebhook + 'Probar notificación' button
+- 25795b8 feat(scheduler): real worker with X-Worker-Secret auth + DB persistence
+- 6a81db4 feat(security): IP-based rate limit with TRUST_PROXY awareness
+- cfed152 chore(git): untrack prisma/db/*.db and ignore all SQLite artifacts
+- 11d5121 feat(ssrf): full DNS-resolving SSRF guard with redirect re-validation
+[base: 061df9d origin/main con los 5 BLOQUES + worklog previo]
