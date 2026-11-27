@@ -27,15 +27,10 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   output: "standalone",
   devIndicators: false,
-  // Turbopack workspace root — needed because /home/z/my-project/bun.lock
-  // (parent dir) confuses Next.js into treating the parent as workspace root.
-  // In environments where `next` is hoisted to a parent node_modules (like
-  // this sandbox), root MUST point at the parent so turbopack can resolve
-  // `next/package.json`. In environments where NEX-SCOPE has its own
-  // node_modules with `next` installed locally, `resolve(process.cwd())`
-  // also works — but the parent-pointing form is strictly more permissive.
+  // Turbopack workspace root — defaults to process.cwd(); can be overridden
+  // via the TURBOPACK_ROOT environment variable when hoisted to a parent directory.
   turbopack: {
-    root: resolve(process.cwd(), ".."),
+    root: process.env.TURBOPACK_ROOT ? resolve(process.env.TURBOPACK_ROOT) : process.cwd(),
   },
   typescript: {
     ignoreBuildErrors: false,
