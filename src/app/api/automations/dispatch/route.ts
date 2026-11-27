@@ -82,19 +82,8 @@ export async function POST(request: NextRequest) {
     };
 
     return NextResponse.json({
-      ok: status === 'success',
-      dispatch: {
-        id: log.id,
-        rule_id: log.ruleId,
-        rule_name: log.ruleName,
-        target_url: log.targetUrl,
-        status: log.status,
-        status_code: log.statusCode,
-        response_time_ms: log.responseTimeMs,
-        message: log.message,
-        payload_summary: log.payloadSummary,
-        timestamp: log.createdAt.toISOString(),
-      },
+      ok: deliveryStatus === 'success',
+      dispatch: dispatchLog,
     });
   } catch (err: any) {
     logError('automations:dispatch', err);

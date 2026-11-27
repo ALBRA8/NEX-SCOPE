@@ -40,7 +40,9 @@ model User {
   executionTraces  ExecutionTrace[]
   externalSignals  ExternalSignal[]
   schedulerConfig  SchedulerConfig?
+  automationRules  AutomationRule[]
   automationLogs   AutomationLog[]
+  affiliateOffers  AffiliateOffer[]
 }
 
 model SavedNiche {
@@ -269,4 +271,67 @@ model AutomationLog {
   @@index([userId, createdAt])
   @@index([cycleId])
   @@index([status])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// AutomationRule — per-user automation rules (bloque 3)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// Created by the user via the AutomationsView UI. Each rule has a
+// trigger_source (winning_products | breakout_channels | ad_spy |
+// viral_sounds), a condition_label (free text), and a target
+// (youtube_automation → factory at FACTORY_URL, or external_webhook).
+// The target_url is validated with assertSafeOutboundUrl before
+// persistence (SSRF guard).
+model AutomationRule {
+  id               String   @id @default(cuid())
+  userId           String?
+  user             User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name             String
+  enabled          Boolean  @default(true)
+  triggerSource    String   // winning_products | breakout_channels | ad_spy | viral_sounds
+  conditionLabel   String
+  targetType       String   // youtube_automation | external_webhook
+  targetUrl        String
+  targetFormat     String   @default("short") // short | long
+  totalDispatches  Int      @default(0)
+  lastDispatchedAt DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([userId])
+  @@index([userId, enabled])
+  @@index([triggerSource])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// AffiliateOffer — user-editable catalog (bloque 4)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// Per-user catalog of affiliate offers. Seeded with template rows
+// (isTemplate=true) on first GET — those have ILLUSTRATIVE values for
+// gravity_score/units_sold/epc, not measured ones. Users edit/delete
+// templates and add their own real offers (isTemplate=false).
+model AffiliateOffer {
+  id               String   @id @default(cuid())
+  userId           String?
+  user             User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title            String
+  network          String   @default("jvzoo")
+  niche            String   @default("")
+  price            String   @default("")
+  payoutAvg        String   @default("")
+  commissionPct    Float?
+  gravityScore     Float?
+  unitsSold        Int?
+  epc              String   @default("")
+  vendor           String   @default("")
+  affiliatePageUrl String   @default("")
+  salesPageUrl     String   @default("")
+  hook             String   @default("")
+  isTemplate       Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([userId])
+  @@index([userId, isTemplate])
+  @@index([network])
 }

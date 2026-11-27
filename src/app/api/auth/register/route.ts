@@ -21,19 +21,6 @@ export async function POST(request: NextRequest) {
     }
     const { name, email, password } = body;
 
-    // Rate limit: 5 registros / 15 min por IP (mitigación de spam).
-    const rl = rateLimit(
-      `register:${clientIpFrom(request.headers)}`,
-      5,
-      15 * 60_000
-    );
-    if (!rl.allowed) {
-      return NextResponse.json(
-        { success: false, error: `Demasiados registros desde esta IP. Reintentá en ${rl.retryAfterSec} segundos.` },
-        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
-      );
-    }
-
     if (
       !email ||
       typeof email !== 'string' ||

@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { logError } from '@/lib/errors';
 import { timingSafeEqual } from 'node:crypto';
-import { db } from '@/lib/db';
 import {
   getSchedulerConfig,
   updateSchedulerConfig,
@@ -142,7 +140,6 @@ export async function POST(request: NextRequest) {
     const userId = auth.userId;
     const body = await request.json();
     const { action, updates } = body;
-    const cfg = await getOrCreateConfig(user.id);
 
     if (action === 'toggle') {
       const config = await toggleScheduler(userId);
@@ -204,6 +201,3 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 });
   }
 }
-
-// silence unused import in some build paths
-void db;

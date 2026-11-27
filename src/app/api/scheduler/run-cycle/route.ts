@@ -1,10 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/lib/db';
-import { getAuthenticatedUser } from '@/lib/auth';
 import { logError } from '@/lib/errors';
 import { timingSafeEqual } from 'node:crypto';
 import { safeFetch, UnsafeUrlError } from '@/lib/ssrf';
-import { TOP_AFFILIATE_OFFERS } from '@/app/api/affiliate-offers/route';
 import {
   getSchedulerConfig,
   recordCycleResult,
@@ -104,9 +101,6 @@ async function sendNotifyWebhook(
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 export async function POST(request: NextRequest) {
-  const user = await getAuthenticatedUser(request);
-  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
-
   const startMs = Date.now();
   const auth = await authenticate(request);
   if (auth.kind === 'none') {
@@ -136,20 +130,48 @@ export async function POST(request: NextRequest) {
     let selectedOpportunity: any;
 
     if (mode === 'affiliate') {
-      const sortedOffers = [...TOP_AFFILIATE_OFFERS].sort(
-        (a, b) => b.gravity_score - a.gravity_score
-      );
-      const topOffer = sortedOffers[0];
+      // Pull the user's top affiliate offer from their editable catalog.
+      // The catalog is seeded with template rows on first access; rows
+      // marked isTemplate=true have ILLUSTRATIVE gravity_score values,
+      // which we surface in the response so the UI can show an
+      // "(estimación)" badge for template-sourced opportunities.
+      const { db } = await import('@/lib/db');
+      const offers = await db.affiliateOffer.findMany({
+        where: { userId },
+        orderBy: { updatedAt: 'desc' },
+        take: 50,
+      });
+      // Sort client-side by gravity_score desc (nullable → treat as 0).
+      const sorted = [...offers].sort((a, b) => {
+        const ga = a.gravityScore ?? 0;
+        const gb = b.gravityScore ?? 0;
+        return gb - ga;
+      });
+      const topOffer = sorted[0];
+
+      if (!topOffer) {
+        return NextResponse.json({
+          ok: false,
+          error: 'No hay ofertas de afiliados en el catálogo. Agrega una desde la vista Ofertas Afiliadas.',
+        }, { status: 400 });
+      }
+
+      const isEstimate = topOffer.isTemplate;
       selectedOpportunity = {
         title: topOffer.title,
-        niche: topOffer.niche,
-        angle: topOffer.hook,
-        winning_score: Math.min(99, Math.round(topOffer.gravity_score / 2) + 20),
-        margin: `Comisión ${topOffer.commission_pct}% · Payout ${topOffer.payout_avg}`,
+        niche: topOffer.niche || forcedNiche,
+        angle: topOffer.hook || `Review: ${topOffer.title}`,
+        winning_score: Math.min(
+          99,
+          Math.round((topOffer.gravityScore ?? 0) / 2) + 20
+        ),
+        margin: `Comisión ${topOffer.commissionPct ?? '?'}% · Payout ${topOffer.payoutAvg || '?'}`,
         format: config.target_format || 'short',
         visual_style: 'neon_studio_pip',
-        affiliate_url: topOffer.affiliate_page_url,
+        affiliate_url: topOffer.affiliatePageUrl,
         timestamp: new Date().toISOString(),
+        source: isEstimate ? 'ai_estimate' : 'user_catalog',
+        is_template: isEstimate,
       };
     } else {
       selectedOpportunity = {

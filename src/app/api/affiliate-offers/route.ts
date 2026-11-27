@@ -158,9 +158,11 @@ export async function POST(request: NextRequest) {
       }
       if (data.affiliatePageUrl && typeof data.affiliatePageUrl === 'string') {
         const { assertSafeOutboundUrl } = await import('@/lib/ssrf');
-        const ssrf = assertSafeOutboundUrl(data.affiliatePageUrl);
-        if (!ssrf.ok) {
-          return NextResponse.json({ ok: false, error: `URL rechazada: ${ssrf.reason}` }, { status: 400 });
+        try {
+          await assertSafeOutboundUrl(data.affiliatePageUrl);
+        } catch (err: any) {
+          const reason = err?.reason || err?.message || 'unknown';
+          return NextResponse.json({ ok: false, error: `URL rechazada: ${reason}` }, { status: 400 });
         }
       }
       const created = await db.affiliateOffer.create({

@@ -80,13 +80,19 @@ export async function POST(request: NextRequest) {
           : '';
       }
 
-      // SSRF guard también al crear reglas (no solo al despachar)
-      const ssrf = assertSafeOutboundUrl(targetUrl);
-      if (!ssrf.ok) {
-        return NextResponse.json(
-          { ok: false, error: `target_url rechazado por política SSRF: ${ssrf.reason}` },
-          { status: 400 }
-        );
+      // SSRF guard también al crear reglas (no solo al despachar).
+      // assertSafeOutboundUrl is async (DNS-lookup based) — we await it
+      // and catch UnsafeUrlError for the rejection path.
+      if (targetUrl) {
+        try {
+          await assertSafeOutboundUrl(targetUrl);
+        } catch (err: any) {
+          const reason = err?.reason || err?.message || 'unknown';
+          return NextResponse.json(
+            { ok: false, error: `target_url rechazado por política SSRF: ${reason}` },
+            { status: 400 }
+          );
+        }
       }
 
       const created = await db.automationRule.create({
@@ -142,20 +148,29 @@ function serializeRule(r: {
 }
 
 function serializeLog(l: {
-  id: string; ruleId: string | null; ruleName: string; targetUrl: string;
-  status: string; statusCode: number | null; responseTimeMs: number | null;
-  message: string; payloadSummary: string; createdAt: Date;
+  id: string; userId: string | null; cycleId: string; mode: string;
+  opportunityTitle: string | null; opportunityNiche: string | null;
+  opportunityAngle: string | null; factoryStatus: string; factoryStatusCode: number | null;
+  factoryMessage: string | null; factoryEndpoint: string | null; notifyStatus: string | null;
+  notifyStatusCode: number | null; notifyMessage: string | null;
+  executionTimeMs: number; status: string; createdAt: Date;
 }) {
   return {
     id: l.id,
-    rule_id: l.ruleId,
-    rule_name: l.ruleName,
-    target_url: l.targetUrl,
+    cycle_id: l.cycleId,
+    mode: l.mode,
+    opportunity_title: l.opportunityTitle,
+    opportunity_niche: l.opportunityNiche,
+    opportunity_angle: l.opportunityAngle,
+    factory_status: l.factoryStatus,
+    factory_status_code: l.factoryStatusCode,
+    factory_message: l.factoryMessage,
+    factory_endpoint: l.factoryEndpoint,
+    notify_status: l.notifyStatus,
+    notify_status_code: l.notifyStatusCode,
+    notify_message: l.notifyMessage,
+    execution_time_ms: l.executionTimeMs,
     status: l.status,
-    status_code: l.statusCode,
-    response_time_ms: l.responseTimeMs,
-    message: l.message,
-    payload_summary: l.payloadSummary,
     timestamp: l.createdAt.toISOString(),
   };
 }
