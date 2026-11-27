@@ -850,3 +850,104 @@ SSRF unit tests: 36 passed, 0 failed
 Rate-limit unit tests: 7 passed, 0 failed
 Scheduler unit tests: 6 passed, 0 failed
 Total: 49 passed, 0 failed (EXIT=0)
+
+
+---
+Task ID: security-jwt-secret-randomization
+Agent: Main
+Task: Endurecimiento definitivo de JWT_SECRET en launchers, auth.ts y plantillas
+
+Work Log:
+1. launchers/start-nexscope.bat y launchers/start.bat:
+   - Añadida generación aleatoria de 64 caracteres hexadecimales vía PowerShell (`[Security.Cryptography.RNGCryptoServiceProvider]`) para `RAND_JWT`.
+   - Escribe `JWT_SECRET=!RAND_JWT!` al generar `.env.local` inicial en lugar del placeholder público.
+2. src/lib/auth.ts:
+   - `resolveJwtSecret()` rechaza `JWT_SECRET` si empieza por `"cambia-esto"` en cualquier entorno.
+   - En producción (`NODE_ENV === 'production'`), rechaza además `"build-placeholder"` y cualquier clave menor a 32 caracteres arrojando un error explícito.
+3. launchers/start-server.sh y .env.example:
+   - launchers/start-server.sh: Añadida validación runtime que rechaza `JWT_SECRET` y `SCHEDULER_WORKER_SECRET` con prefijo `cambia-esto*` o valor `build-placeholder` en producción.
+   - .env.example: Se eliminó el placeholder vulnerable de JWT_SECRET; se instruye generar uno criptográfico (`openssl rand -hex 32` o PowerShell).
+4. Auditoría exhaustiva en el repositorio:
+   - `src/lib/mesh.ts`: `getCazadorWebhookSecret()` ignora secretos que inicien por `"cambia-esto"`.
+   - Actualizados archivos locales `.env` y `.env.local` con tokens criptográficos aleatorios de 64 hex.
+   - Commit de código: 72ea530 (`fix(security): randomize JWT_SECRET in launchers and reject placeholder secrets in auth.ts`)
+
+Salida real de verificación:
+
+--- npm run lint ---
+> nexscope@0.4.0 lint
+> eslint .
+(clean — 0 errors, 0 warnings)
+EXIT=0
+
+--- npm run typecheck ---
+> nexscope@0.4.0 typecheck
+> tsc --noEmit
+EXIT=0
+
+--- npm run build ---
+> nexscope@0.4.0 build
+> next build
+▲ Next.js 16.4.2 (Turbopack)
+- Environments: .env.local, .env
+✓ Running next.config.ts took 142ms
+  Creating an optimized production build ...
+✓ Compiled successfully in 7.9s
+  Running TypeScript ...
+  Finished TypeScript in 15.6s ...
+  Collecting page data using 1 worker ...
+✓ Generating static pages using 1 worker (37/37) in 980ms
+  Finalizing page optimization ...
+Route (app)
+[37/37 rutas compiladas: estáticas y dinámicas /api/*]
+> nexscope@0.4.0 postbuild
+> node -e "const fs=require('fs');const path=require('path');const s='.next/standalone';..."
+EXIT=0
+
+--- npm test ---
+> nexscope@0.4.0 test
+> node --experimental-strip-types scripts/test_ssrf.mjs && node --experimental-strip-types scripts/test_rate_limit.mjs && node --experimental-strip-types scripts/test_scheduler.mjs
+
+[PASS] 36/36 SSRF tests passed
+[PASS] 7/7 Rate-limit tests passed
+[PASS] 6/6 Scheduler tests passed
+Total: 49 passed, 0 failed
+EXIT=0
+
+--- python scripts/e2e_hardening.py ---
+  [INFO] starting Next.js dev server on port 3100...
+  [INFO] server up at http://127.0.0.1:3100
+  [INFO] starting scheduler worker...
+  [INFO] authenticated as e2e-wclject0@hardening.test
+
+━━━ Block 1 — Worker real ━━━
+  [PASS] 1.1 worker without X-Worker-Secret → 401
+  [PASS] 1.2 worker with wrong secret → 401
+  [PASS] 1.3 worker with correct secret → 200 + enabled_users list
+
+━━━ Block 2 — Webhook notification ━━━
+  [PASS] 2.1 default notify_webhook is null/empty (no 'mock-telegram-alert')
+  [PASS] 2.2 notify_webhook with private IP → 400 (SSRF blocked)
+  [PASS] 2.3 test-webhook with bad URL → real failure (SSRF block or failed result)
+  [PASS] 2.4 test-webhook with no webhook configured → 400
+
+━━━ Block 3 — SSRF ━━━
+  [PASS] 3.1 dispatch to metadata literal → 403 + SSRF blocked
+  [PASS] 3.2 dispatch to RFC1918 literal → 403 + SSRF blocked
+  [PASS] 3.3 dispatch to IPv4-mapped IPv6 → 403 + SSRF blocked
+
+━━━ Block 4 — DB not in repo ━━━
+  [PASS] 4.1 prisma/db/custom.db is gitignored (.gitignore:62:**/*.db)
+
+━━━ Block 5 — Rate limit ━━━
+  [PASS] 5.1 6th login attempt → 429 (codes: [401, 401, 401, 401, 401, 429])
+
+━━━ Block 6 — memory.ts / Prisma client ━━━
+  [INFO] memory.ts compilation is verified by the caller via `npx tsc --noEmit`.
+  [INFO] This block just confirms the typecheck exit code reported by the wrapper.
+
+━━━ Summary ━━━
+  PASS: 12
+  FAIL: 0
+  SKIP: 0
+EXIT=0
