@@ -131,25 +131,34 @@ class ServerProc:
     def stop(self):
         for p in (self.proc, self.worker_proc):
             if p and p.poll() is None:
-                try:
-                    p.send_signal(signal.SIGTERM)
-                    p.wait(timeout=5)
-                except Exception:
+                if os.name == 'nt':
                     try:
-                        p.kill()
+                        subprocess.run(['taskkill', '/F', '/T', '/PID', str(p.pid)],
+                                       capture_output=True)
                     except Exception:
                         pass
+                else:
+                    try:
+                        p.send_signal(signal.SIGTERM)
+                        p.wait(timeout=5)
+                    except Exception:
+                        try:
+                            p.kill()
+                        except Exception:
+                            pass
 
 
 def wait_for_server(base_url: str, timeout_s: int = 90) -> bool:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
-        try:
-            r = requests.get(base_url, timeout=2)
-            if r.status_code > 0:
-                return True
-        except Exception:
-            time.sleep(2)
+        for url in (base_url, base_url.replace('127.0.0.1', 'localhost')):
+            try:
+                r = requests.get(url, timeout=2)
+                if r.status_code > 0:
+                    return True
+            except Exception:
+                pass
+        time.sleep(2)
     return False
 
 
@@ -164,15 +173,38 @@ def start_server(port: int) -> Optional[ServerProc]:
     env['NODE_ENV'] = 'development'
 
     info(f"starting Next.js dev server on port {port}...")
-    proc = subprocess.Popen(
-        ['npm', 'run', 'dev', '--', '-p', str(port)],
-        cwd=str(REPO_DIR),
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    srv_log = open(REPO_DIR / '.e2e_server.log', 'w', encoding='utf-8')
+    if os.name == 'nt':
+        next_bin = str(REPO_DIR / "node_modules" / ".bin" / "next.cmd")
+        cmd = f'"{next_bin}" dev -p {port}'
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(REPO_DIR),
+            env=env,
+            stdout=srv_log,
+            stderr=subprocess.STDOUT,
+            shell=True,
+        )
+    else:
+        proc = subprocess.Popen(
+            ['npx', 'next', 'dev', '-p', str(port)],
+            cwd=str(REPO_DIR),
+            env=env,
+            stdout=srv_log,
+            stderr=subprocess.STDOUT,
+        )
 
     base_url = f'http://127.0.0.1:{port}'
+    for _ in range(15):
+        if proc.poll() is not None:
+            info("dev server stopped early (security nudge), restarting...")
+            if os.name == 'nt':
+                proc = subprocess.Popen(cmd, cwd=str(REPO_DIR), env=env, stdout=srv_log, stderr=subprocess.STDOUT, shell=True)
+            else:
+                proc = subprocess.Popen(['npx', 'next', 'dev', '-p', str(port)], cwd=str(REPO_DIR), env=env, stdout=srv_log, stderr=subprocess.STDOUT)
+            break
+        time.sleep(1)
+
     if not wait_for_server(base_url, timeout_s=120):
         proc.kill()
         return None
@@ -187,6 +219,7 @@ def start_server(port: int) -> Optional[ServerProc]:
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        shell=(os.name == 'nt'),
     )
 
     return ServerProc(base_url, proc, worker_proc)
@@ -374,10 +407,11 @@ def test_db_gitignore():
         return
     try:
         result = subprocess.run(
-            ['git', 'check-ignore', '-v', str(db_path.relative_to(REPO_DIR))],
+            ['git', 'check-ignore', '-v', db_path.relative_to(REPO_DIR).as_posix()],
             cwd=str(REPO_DIR),
             capture_output=True,
             text=True,
+            shell=(os.name == 'nt'),
         )
         if result.returncode == 0:
             ok(f"4.1 prisma/db/custom.db is gitignored ({result.stdout.strip().split()[0]})")

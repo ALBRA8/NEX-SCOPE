@@ -42,7 +42,7 @@ HTTP=$(curl -s -o /tmp/auth_body2 -w "%{http_code}" -c "$COOKIE" -X POST "$BASE/
   -H "Content-Type: application/json" \
   -d "{\"name\":\"Auth Test\",\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}")
 if [ "$HTTP" = "200" ]; then
-  ID=$(python3 -c "import json; d=json.load(open('/tmp/auth_body2')); print(d.get('user',{}).get('id',''))" 2>/dev/null || echo "")
+  ID=$(cat /tmp/auth_body2 | python3 -c "import sys, json; d=json.load(sys.stdin); print(d.get('user',{}).get('id',''))" 2>/dev/null || echo "")
   if [ -n "$ID" ]; then
     pass "register válido → 200 + user.id"
   else
@@ -89,7 +89,7 @@ fi
 # ── Check 6: GET /api/auth/me with cookie → 200 + authenticated:true ──
 HTTP=$(curl -s -o /tmp/auth_body6 -w "%{http_code}" -b "$COOKIE" "$BASE/api/auth/me")
 if [ "$HTTP" = "200" ]; then
-  AUTH=$(python3 -c "import json; d=json.load(open('/tmp/auth_body6')); print(d.get('authenticated', False))" 2>/dev/null || echo "False")
+  AUTH=$(cat /tmp/auth_body6 | python3 -c "import sys, json; d=json.load(sys.stdin); print(d.get('authenticated', False))" 2>/dev/null || echo "False")
   if [ "$AUTH" = "True" ]; then
     pass "/api/auth/me con cookie → 200 authenticated:true"
   else

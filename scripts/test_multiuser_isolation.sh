@@ -84,9 +84,10 @@ fi
 
 # Parse and verify isolation
 python3 - "$TS" <<'PY'
-import json, sys
+import json, sys, os, tempfile
 ts = sys.argv[1]
-with open('/tmp/iso_a_niches') as f:
+p = '/tmp/iso_a_niches' if os.path.exists('/tmp/iso_a_niches') else os.path.join(tempfile.gettempdir(), 'iso_a_niches')
+with open(p) as f:
     data = json.load(f)
 niches = data.get('niches', [])
 names = [n.get('nicheName','') for n in niches]
@@ -111,9 +112,9 @@ else
 fi
 
 python3 - <<'PY'
-import json
-import sys
-with open('/tmp/iso_b_niches') as f:
+import json, sys, os, tempfile
+p = '/tmp/iso_b_niches' if os.path.exists('/tmp/iso_b_niches') else os.path.join(tempfile.gettempdir(), 'iso_b_niches')
+with open(p) as f:
     data = json.load(f)
 niches = data.get('niches', [])
 names = [n.get('nicheName','') for n in niches]
@@ -135,7 +136,7 @@ HTTP=$(curl -s -o /dev/null -w "%{http_code}" -b "$COOKIE_A" -X DELETE \
 # DELETE returns 200 either way (deleteMany on 0 rows is still OK), but the
 # important thing is that user B's niche is still there afterwards.
 HTTP_RECHECK=$(curl -s -o /tmp/iso_b_recheck -w "%{http_code}" -b "$COOKIE_B" "$BASE/api/saved-niches")
-STILL_B=$(python3 -c "import json; d=json.load(open('/tmp/iso_b_recheck')); print(any('Nicho de B' in n.get('nicheName','') for n in d.get('niches',[])))" 2>/dev/null || echo "False")
+STILL_B=$(cat /tmp/iso_b_recheck | python3 -c "import sys, json; d=json.load(sys.stdin); print(any('Nicho de B' in n.get('nicheName','') for n in d.get('niches',[])))" 2>/dev/null || echo "False")
 if [ "$STILL_B" = "True" ]; then
   pass "user B aún ve 'Nicho de B' tras intento de borrado cross-user"
 else

@@ -18,16 +18,16 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-:: 2. Crear .env.local si no existe
+:: 2. Crear .env y .env.local si no existen
+if not exist ".env" (
+    if exist ".env.example" copy ".env.example" ".env" >nul
+)
 if not exist ".env.local" (
-    if exist ".env.example" (
-        echo [INFO] Creando archivo .env.local a partir de .env.example...
-        copy ".env.example" ".env.local" >nul
-    )
+    if exist ".env.example" copy ".env.example" ".env.local" >nul
 )
 
 :: 3. Instalar node_modules si no existen
-if not exist "node_modules" (
+if not exist "node_modules\.bin\next.cmd" (
     echo [INFO] Instalando dependencias del proyecto (npm install)...
     echo Esto puede tardar 1 o 2 minutos en la primera ejecucion...
     call npm install
@@ -54,4 +54,5 @@ echo.
 
 timeout /t 2 /nobreak >nul
 start "" "http://localhost:3000"
-call npm run dev
+set PATH=%CD%\node_modules\.bin;%PATH%
+call "%CD%\node_modules\.bin\next.cmd" dev -p 3000
