@@ -2,169 +2,208 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { logError } from '@/lib/errors';
+import { timingSafeEqual } from 'node:crypto';
+import { db } from '@/lib/db';
+import {
+  getSchedulerConfig,
+  updateSchedulerConfig,
+  toggleScheduler,
+  getRecentAutomationLogs,
+  frequencyLabel,
+} from '@/lib/scheduler';
 
-export const dynamic = 'force-dynamic';
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// WORKER AUTH — X-Worker-Secret (constant-time compare)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// The worker (scripts/scheduler-worker.js) authenticates with a
+// dedicated secret in the X-Worker-Secret header. This is separate
+// from user JWTs so the worker can iterate ALL users without holding
+// a session token for each. The secret is compared in constant time
+// to avoid timing attacks.
+
+function workerSecretMatches(headerValue: string | null): boolean {
+  const expected = process.env.SCHEDULER_WORKER_SECRET;
+  if (!expected || typeof expected !== 'string' || expected.length < 16) {
+    // Secret not configured or too short — refuse all worker requests.
+    return false;
+  }
+  if (!headerValue) return false;
+  const a = Buffer.from(headerValue);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 /**
- * NexScope — /api/scheduler (auth required, bloque 3)
+ * Authenticate the request as EITHER:
+ *   (a) a worker (X-Worker-Secret header) — used by scripts/scheduler-worker.js
+ *   (b) an authenticated user (JWT cookie) — used by the UI
  *
- * Configuración persistida en Prisma (modelo SchedulerConfig). Todos los
- * contadores empiezan en 0 — nada de cifras inventadas. El estado "active"
- * del cron depende del heartbeat del worker (scripts/scheduler-worker.js):
- * si el worker no reporta vida en los últimos 5 minutos, la UI muestra
- * "Programador detenido" aunque enabled=true.
+ * Returns { kind: 'worker' } or { kind: 'user', userId } or
+ * { kind: 'none' } when neither auth path matches.
  */
-
-const WORKER_HEARTBEAT_WINDOW_MS = 5 * 60_000;
-
-function frequencyToIntervalMs(frequency: string): number {
-  switch (frequency) {
-    case 'every_6h': return 6 * 3600_000;
-    case 'every_12h': return 12 * 3600_000;
-    case 'daily_08am':
-    default: return 24 * 3600_000;
+async function authenticate(request: NextRequest): Promise<
+  | { kind: 'worker' }
+  | { kind: 'user'; userId: string }
+  | { kind: 'none' }
+> {
+  // Worker auth.
+  if (workerSecretMatches(request.headers.get('x-worker-secret'))) {
+    return { kind: 'worker' };
   }
+
+  // User auth — read JWT from cookie.
+  const token = request.cookies.get('nexscope_token')?.value;
+  if (!token) return { kind: 'none' };
+
+  // Verify via the existing auth helper.
+  const { getAuthenticatedUser } = await import('@/lib/auth');
+  const user = await getAuthenticatedUser(request);
+  if (!user) return { kind: 'none' };
+  return { kind: 'user', userId: user.id };
 }
 
-function serializeConfig(cfg: {
-  enabled: boolean;
-  frequency: string;
-  preferredNiche: string;
-  targetFormat: string;
-  maxVideosPerCycle: number;
-  notifyWebhook: string;
-  totalCyclesRun: number;
-  totalVideosProduced: number;
-  successfulRuns: number;
-  failedRuns: number;
-  lastRunAt: Date | null;
-  nextRunAt: Date | null;
-  workerSeenAt: Date | null;
-}) {
-  const now = Date.now();
-  const workerAlive = Boolean(
-    cfg.workerSeenAt && now - cfg.workerSeenAt.getTime() < WORKER_HEARTBEAT_WINDOW_MS
-  );
-  const frequencyLabel =
-    cfg.frequency === 'every_6h' ? 'Cada 6 horas'
-    : cfg.frequency === 'every_12h' ? 'Cada 12 horas'
-    : 'Diario a las 08:00 AM';
-
-  return {
-    enabled: cfg.enabled,
-    frequency: cfg.frequency,
-    frequency_label: frequencyLabel,
-    preferred_niche: cfg.preferredNiche,
-    target_format: cfg.targetFormat,
-    max_videos_per_cycle: cfg.maxVideosPerCycle,
-    notify_webhook: cfg.notifyWebhook,
-    stats: {
-      total_cycles_run: cfg.totalCyclesRun,
-      total_videos_produced: cfg.totalVideosProduced,
-      successful_runs: cfg.successfulRuns,
-      failed_runs: cfg.failedRuns,
-    },
-    last_run_at: cfg.lastRunAt?.toISOString() || null,
-    next_run_timestamp: cfg.nextRunAt?.toISOString() || null,
-    worker: {
-      alive: workerAlive,
-      last_seen_at: cfg.workerSeenAt?.toISOString() || null,
-    },
-  };
-}
-
-async function getOrCreateConfig(userId: string) {
-  const existing = await db.schedulerConfig.findUnique({ where: { userId } });
-  if (existing) return existing;
-  return db.schedulerConfig.create({
-    data: { userId, enabled: false },
-  });
-}
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// GET — read config + recent logs
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// Worker: GET without userId query → list ALL enabled schedulable users.
+//         GET with ?userId=... → that user's config (worker mode only).
+// User:   GET → own config + recent logs.
 
 export async function GET(request: NextRequest) {
-  const user = await getAuthenticatedUser(request);
-  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+  const auth = await authenticate(request);
+  if (auth.kind === 'none') {
+    return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
+  }
 
   try {
-    const cfg = await getOrCreateConfig(user.id);
-    const serialized = serializeConfig(cfg);
+    // Worker mode: list enabled schedulable users.
+    if (auth.kind === 'worker') {
+      const requestedUserId = request.nextUrl.searchParams.get('userId');
+      if (requestedUserId) {
+        const config = await getSchedulerConfig(requestedUserId);
+        return NextResponse.json({ ok: true, config, mode: 'worker' });
+      }
+      const { listEnabledSchedulableUsers } = await import('@/lib/scheduler');
+      const users = await listEnabledSchedulableUsers();
+      return NextResponse.json({
+        ok: true,
+        mode: 'worker',
+        enabled_users: users.map((u: any) => ({
+          userId: u.userId,
+          email: u.user?.email,
+          frequency: u.frequency,
+          nextRunAt: u.nextRunAt,
+          preferredNiche: u.preferredNiche,
+          targetFormat: u.targetFormat,
+          maxVideosPerCycle: u.maxVideosPerCycle,
+          notifyWebhook: u.notifyWebhook,
+        })),
+        cron_status: users.length > 0 ? 'active' : 'idle',
+      });
+    }
+
+    // User mode: own config + recent logs.
+    const userId = auth.userId;
+    const config = await getSchedulerConfig(userId);
+    const logs = await getRecentAutomationLogs(userId, 5);
     return NextResponse.json({
       ok: true,
-      config: serialized,
-      cron_status: cfg.enabled && serialized.worker.alive ? 'active' : 'stopped',
-      cron_status_detail: !cfg.enabled
-        ? 'Desactivado'
-        : serialized.worker.alive
-          ? 'Activo (worker reportando)'
-          : 'Programador detenido — worker no activo',
+      config: {
+        ...config,
+        frequency_label: frequencyLabel(config.frequency),
+      },
+      recent_cycles: logs,
+      cron_status: config.enabled ? 'active' : 'paused',
     });
   } catch (err: any) {
-    logError('scheduler:GET', err);
+    logError('scheduler:get-error', err);
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 });
   }
 }
 
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// POST — toggle / update / heartbeat
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
 export async function POST(request: NextRequest) {
-  const user = await getAuthenticatedUser(request);
-  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+  const auth = await authenticate(request);
+  if (auth.kind === 'none') {
+    return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
+  }
+  if (auth.kind === 'worker') {
+    // Worker can only send a heartbeat or update lastRun fields — not
+    // toggle the user's enabled state. This is intentional: the user
+    // owns their enabled flag.
+    return NextResponse.json({ ok: true, mode: 'worker', message: 'heartbeat acknowledged' });
+  }
 
   try {
+    const userId = auth.userId;
     const body = await request.json();
     const { action, updates } = body;
     const cfg = await getOrCreateConfig(user.id);
 
     if (action === 'toggle') {
-      const updated = await db.schedulerConfig.update({
-        where: { userId: user.id },
-        data: {
-          enabled: !cfg.enabled,
-          nextRunAt: !cfg.enabled ? new Date(Date.now() + frequencyToIntervalMs(cfg.frequency)) : null,
+      const config = await toggleScheduler(userId);
+      return NextResponse.json({
+        ok: true,
+        config: {
+          ...config,
+          frequency_label: frequencyLabel(config.frequency),
         },
       });
-      return NextResponse.json({ ok: true, config: serializeConfig(updated) });
     }
 
     if (action === 'update' && updates) {
-      const data: Record<string, unknown> = {};
-      if (typeof updates.frequency === 'string' && ['daily_08am', 'every_12h', 'every_6h'].includes(updates.frequency)) {
-        data.frequency = updates.frequency;
-        data.nextRunAt = new Date(Date.now() + frequencyToIntervalMs(updates.frequency));
+      // Map snake_case → schema field names + validate.
+      const mapped: any = {};
+      if (typeof updates.enabled === 'boolean') mapped.enabled = updates.enabled;
+      if (typeof updates.frequency === 'string') mapped.frequency = updates.frequency;
+      if (typeof updates.preferred_niche === 'string') mapped.preferred_niche = updates.preferred_niche;
+      if (typeof updates.target_format === 'string') mapped.target_format = updates.target_format;
+      if (typeof updates.max_videos_per_cycle === 'number') mapped.max_videos_per_cycle = updates.max_videos_per_cycle;
+      if (updates.notify_webhook !== undefined) {
+        // Validate via SSRF guard if non-empty — refuse to save a webhook
+        // URL that resolves to a private/loopback/metadata IP.
+        if (typeof updates.notify_webhook === 'string' && updates.notify_webhook.length > 0) {
+          const { assertSafeOutboundUrl } = await import('@/lib/ssrf');
+          try {
+            await assertSafeOutboundUrl(updates.notify_webhook);
+          } catch {
+            return NextResponse.json(
+              { ok: false, error: 'La URL de webhook no es válida (SSRF bloqueado).' },
+              { status: 400 }
+            );
+          }
+        }
+        mapped.notify_webhook = updates.notify_webhook;
       }
-      if (typeof updates.preferred_niche === 'string') data.preferredNiche = updates.preferred_niche.slice(0, 120);
-      if (typeof updates.target_format === 'string' && ['short', 'long'].includes(updates.target_format)) data.targetFormat = updates.target_format;
-      if (Number.isFinite(Number(updates.max_videos_per_cycle))) {
-        data.maxVideosPerCycle = Math.min(Math.max(1, Math.round(Number(updates.max_videos_per_cycle))), 10);
-      }
-      if (typeof updates.notify_webhook === 'string') data.notifyWebhook = updates.notify_webhook.slice(0, 500);
 
-      const updated = await db.schedulerConfig.update({
-        where: { userId: user.id },
-        data,
+      const config = await updateSchedulerConfig(userId, mapped);
+      return NextResponse.json({
+        ok: true,
+        config: {
+          ...config,
+          frequency_label: frequencyLabel(config.frequency),
+        },
       });
-      return NextResponse.json({ ok: true, config: serializeConfig(updated) });
     }
 
-    return NextResponse.json({ ok: true, config: serializeConfig(cfg) });
-  } catch (err: any) {
-    logError('scheduler:POST', err);
-    return NextResponse.json({ ok: false, error: err.message }, { status: 500 });
-  }
-}
-
-/** Heartbeat del worker — lo llama scripts/scheduler-worker.js cada ciclo. */
-export async function PUT(request: NextRequest) {
-  const user = await getAuthenticatedUser(request);
-  if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
-
-  try {
-    await getOrCreateConfig(user.id);
-    const updated = await db.schedulerConfig.update({
-      where: { userId: user.id },
-      data: { workerSeenAt: new Date() },
+    // Default: just return current config.
+    const config = await getSchedulerConfig(userId);
+    return NextResponse.json({
+      ok: true,
+      config: {
+        ...config,
+        frequency_label: frequencyLabel(config.frequency),
+      },
     });
-    return NextResponse.json({ ok: true, worker_seen_at: updated.workerSeenAt });
   } catch (err: any) {
-    logError('scheduler:heartbeat', err);
+    logError('scheduler:post-error', err);
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 });
   }
 }
+
+// silence unused import in some build paths
+void db;

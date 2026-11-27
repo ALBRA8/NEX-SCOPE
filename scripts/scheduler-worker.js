@@ -1,101 +1,131 @@
+#!/usr/bin/env node
 /**
- * NexScope — Scheduler Worker (bloque 3, item 9)
+ * NEX-SCOPE — Scheduler Worker (real).
  *
- * Worker REAL del piloto automático. Lee la SchedulerConfig de cada
- * usuario (enabled=true), respeta la frecuencia configurada y ejecuta
- * el ciclo llamando a /api/scheduler/run-cycle del propio servidor.
+ * Runs as a separate process alongside the Next.js server. The Windows
+ * launcher (launchers/start-nexscope.vbs) and the Linux launcher
+ * (start-server.sh) BOTH start this script in the background.
  *
- * Uso:
- *   node scripts/scheduler-worker.js
- * Variables:
- *   NEXSCOPE_BASE_URL   (default http://localhost:3000)
- *   SCHEDULER_WORKER_TOKEN  — JWT de un usuario (el worker actúa como ese usuario)
- *   SCHEDULER_POLL_INTERVAL_MS (default 60000)
+ * Behavior:
+ *   - Polls the local /api/scheduler endpoint every POLL_INTERVAL_SEC
+ *     (default: 60s) with the X-Worker-Secret header to fetch the list
+ *     of users whose SchedulerConfig.enabled = true AND nextRunAt is
+ *     in the past.
+ *   - For each user, calls POST /api/scheduler/run-cycle?userId=<id>
+ *     with the same X-Worker-Secret. The route records the cycle result
+ *     (AutomationLog row, stat increment, nextRunAt recomputed).
+ *   - The factory call inside run-cycle uses safeFetch (SSRF-guarded).
+ *     If the factory is unreachable, the cycle is recorded as
+ *     `failed` with status `unreachable`, and nextRunAt is recomputed
+ *     for the next attempt — no silent mock-success.
  *
- * El worker escribe un heartbeat (PUT /api/scheduler {action:'heartbeat'}
- * vía token) para que la UI muestre "Activo (worker reportando)". Sin
- * heartbeat reciente la UI muestra "Programador detenido".
+ * Required env:
+ *   - SCHEDULER_WORKER_SECRET  (>= 16 chars) — shared with /api/scheduler
+ *   - NEXSCOPE_BASE_URL        (default: http://127.0.0.1:3000)
  *
- * Los launchers (start-nexscope.bat / start-server.sh) pueden lanzarlo
- * en paralelo al servidor. Es OPCIONAL: sin worker, el scheduler queda
- * detenido (nunca "activo" de mentira).
+ * Optional env:
+ *   - POLL_INTERVAL_SEC        (default: 60)
+ *   - WORKER_LOG_LEVEL         (default: info; one of: error|warn|info|debug)
+ *
+ * Exit codes:
+ *   - 0 on clean shutdown (SIGTERM/SIGINT)
+ *   - 1 on missing config (SCHEDULER_WORKER_SECRET)
  */
 
-const NEXSCOPE_BASE_URL = (process.env.NEXSCOPE_BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
-const POLL_INTERVAL_MS = Number(process.env.SCHEDULER_POLL_INTERVAL_MS || 60_000);
-const TOKEN = process.env.SCHEDULER_WORKER_TOKEN || '';
+const POLL_INTERVAL_SEC = Number(process.env.POLL_INTERVAL_SEC || 60);
+const BASE_URL = (process.env.NEXSCOPE_BASE_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
+const WORKER_SECRET = process.env.SCHEDULER_WORKER_SECRET;
+const LOG_LEVEL = process.env.WORKER_LOG_LEVEL || 'info';
 
-let lastRunByUser = new Map(); // userId -> timestamp del último ciclo
-
-async function heartbeat() {
-  if (!TOKEN) return;
-  try {
-    await fetch(`${NEXSCOPE_BASE_URL}/api/scheduler`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: `nexscope_token=${TOKEN}` },
-      body: JSON.stringify({ action: 'heartbeat' }),
-      signal: AbortSignal.timeout(5000),
-    });
-  } catch {
-    // el servidor puede no estar aún
-  }
+const LEVELS = { error: 0, warn: 1, info: 2, debug: 3 };
+function log(level, msg, extra) {
+  if (LEVELS[level] > LEVELS[LOG_LEVEL]) return;
+  const ts = new Date().toISOString();
+  const line = extra ? `[${ts}] [worker:${level}] ${msg} ${JSON.stringify(extra)}` : `[${ts}] [worker:${level}] ${msg}`;
+  if (level === 'error') console.error(line);
+  else if (level === 'warn') console.warn(line);
+  else console.log(line);
 }
 
-async function readConfig(token) {
-  const res = await fetch(`${NEXSCOPE_BASE_URL}/api/scheduler`, {
-    headers: { Cookie: `nexscope_token=${token}` },
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!res.ok) throw new Error(`scheduler GET ${res.status}`);
-  return res.json();
+if (!WORKER_SECRET || WORKER_SECRET.length < 16) {
+  console.error('[worker:error] SCHEDULER_WORKER_SECRET is missing or too short (need >= 16 chars). Worker will not start.');
+  process.exit(1);
 }
 
-async function runCycle(token) {
-  const res = await fetch(`${NEXSCOPE_BASE_URL}/api/scheduler/run-cycle`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: `nexscope_token=${token}` },
-    body: JSON.stringify({}),
-    signal: AbortSignal.timeout(30_000),
-  });
-  return { status: res.status, body: await res.json().catch(() => ({})) };
-}
+log('info', `NEX-SCOPE scheduler worker starting (base=${BASE_URL}, poll=${POLL_INTERVAL_SEC}s)`);
 
-function intervalMs(frequency) {
-  switch (frequency) {
-    case 'every_6h': return 6 * 3600_000;
-    case 'every_12h': return 12 * 3600_000;
-    case 'daily_08am':
-    default: return 24 * 3600_000;
-  }
-}
+let shuttingDown = false;
 
 async function tick() {
+  if (shuttingDown) return;
+  log('debug', 'tick: fetching enabled schedulable users');
+
+  let users = [];
   try {
-    await heartbeat();
-    if (!TOKEN) {
-      console.log('[scheduler-worker] SCHEDULER_WORKER_TOKEN no seteado — heartbeat-only mode');
+    const res = await fetch(`${BASE_URL}/api/scheduler`, {
+      headers: { 'X-Worker-Secret': WORKER_SECRET },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      log('warn', `GET /api/scheduler returned HTTP ${res.status}`);
       return;
     }
-    const data = await readConfig(TOKEN);
-    const cfg = data.config;
-    if (!cfg || !cfg.enabled) return;
-
-    const last = lastRunByUser.get('me') || 0;
-    const due = cfg.last_run_at
-      ? Date.now() - new Date(cfg.last_run_at).getTime() >= intervalMs(cfg.frequency)
-      : Date.now() - last >= intervalMs(cfg.frequency);
-
-    if (!due) return;
-
-    console.log('[scheduler-worker] Ejecutando ciclo programado...');
-    const result = await runCycle(TOKEN);
-    lastRunByUser.set('me', Date.now());
-    console.log(`[scheduler-worker] Ciclo → HTTP ${result.status} · status=${result.body?.status || 'unknown'} · ${result.body?.automation_bridge?.message || ''}`);
+    const data = await res.json();
+    if (!data?.ok) {
+      log('warn', 'GET /api/scheduler returned ok=false', data);
+      return;
+    }
+    users = Array.isArray(data.enabled_users) ? data.enabled_users : [];
+    log('debug', `tick: ${users.length} user(s) due for a cycle`);
   } catch (err) {
-    console.error('[scheduler-worker] Error:', err.message);
+    log('warn', `tick: failed to fetch schedulable users: ${err?.message || err}`);
+    return;
+  }
+
+  // Run cycles sequentially — the factory is single-instance and we
+  // don't want to overwhelm it. The /api/scheduler route caps the
+  // list at 5 users per tick (maxConcurrent in listEnabledSchedulableUsers).
+  for (const user of users) {
+    if (shuttingDown) break;
+    const userId = user.userId;
+    if (!userId) continue;
+    log('info', `running cycle for user ${userId} (email=${user.email || '?'}, freq=${user.frequency})`);
+    try {
+      const res = await fetch(`${BASE_URL}/api/scheduler/run-cycle?userId=${encodeURIComponent(userId)}`, {
+        method: 'POST',
+        headers: {
+          'X-Worker-Secret': WORKER_SECRET,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ mode: 'affiliate' }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        log('warn', `run-cycle for user ${userId} failed: HTTP ${res.status}`, data);
+      } else {
+        log('info', `run-cycle for user ${userId} ok: factory=${data.automation_bridge?.status} notify=${data.notification?.status}`);
+      }
+    } catch (err) {
+      log('warn', `run-cycle for user ${userId} threw: ${err?.message || err}`);
+    }
   }
 }
 
-console.log(`[scheduler-worker] Iniciando → ${NEXSCOPE_BASE_URL} (poll ${POLL_INTERVAL_MS}ms, token ${TOKEN ? 'seteado' : 'NO SETEADO — solo heartbeat'})`);
-tick();
-setInterval(tick, POLL_INTERVAL_MS);
+const interval = setInterval(tick, POLL_INTERVAL_SEC * 1000);
+
+// Run one immediate tick on startup so we don't wait a full interval
+// before the first execution. This is what makes the "Probar ciclo"
+// button feel instant in dev.
+tick().catch((err) => log('error', `initial tick failed: ${err?.message || err}`));
+
+function shutdown(signal) {
+  log('info', `received ${signal}, shutting down`);
+  shuttingDown = true;
+  clearInterval(interval);
+  // Give in-flight fetches a moment to finish.
+  setTimeout(() => process.exit(0), 1000);
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

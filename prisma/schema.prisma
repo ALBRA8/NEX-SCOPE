@@ -40,9 +40,7 @@ model User {
   executionTraces  ExecutionTrace[]
   externalSignals  ExternalSignal[]
   schedulerConfig  SchedulerConfig?
-  automationRules  AutomationRule[]
   automationLogs   AutomationLog[]
-  affiliateOffers  AffiliateOffer[]
 }
 
 model SavedNiche {
@@ -200,100 +198,75 @@ model ExternalSignal {
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// SchedulerConfig — persisted per-user scheduler state (block 3)
+// SchedulerConfig — per-user autonomous scheduler config
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Replaces the in-memory SCHEDULER_STATE that reset on every restart and
-// carried invented stats (18 cycles / 36 videos). All counters start at 0.
+// One row per user (1:1). Holds the user's scheduler preferences:
+// enabled, frequency (daily_08am | every_12h | every_6h), preferred
+// niche, target format, max videos per cycle, and the notify_webhook
+// URL (validated with assertSafeOutboundUrl before persistence).
+//
+// `nextRunAt` is computed by the worker after each cycle:
+//   - daily_08am  → next 08:00 local time
+//   - every_12h   → now + 12h
+//   - every_6h    → now + 6h
+//
+// `lastRunAt` and `lastStatus` give the UI a real "last execution"
+// indicator instead of the old mock "18 cycles, 36 videos".
 model SchedulerConfig {
-  id                 String   @id @default(cuid())
-  userId             String   @unique
-  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  enabled            Boolean  @default(false)
-  frequency          String   @default("daily_08am") // daily_08am | every_12h | every_6h
-  preferredNiche     String   @default("")
-  targetFormat       String   @default("short")
-  maxVideosPerCycle  Int      @default(1)
-  notifyWebhook      String   @default("")
-  totalCyclesRun     Int      @default(0)
-  totalVideosProduced Int     @default(0)
-  successfulRuns     Int      @default(0)
-  failedRuns         Int      @default(0)
-  lastRunAt          DateTime?
-  nextRunAt          DateTime?
-  workerSeenAt       DateTime? // heartbeat written by the scheduler worker
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                  String   @id @default(cuid())
+  userId              String   @unique
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enabled             Boolean  @default(false)
+  frequency           String   @default("daily_08am") // daily_08am | every_12h | every_6h
+  preferredNiche      String   @default("all")
+  targetFormat        String   @default("short") // short | long
+  maxVideosPerCycle   Int      @default(2)
+  notifyWebhook       String?  // validated with assertSafeOutboundUrl
+  nextRunAt           DateTime?
+  lastRunAt           DateTime?
+  lastStatus          String?  // success | failed | unreachable
+  lastCycleId         String?
+  totalCyclesRun      Int      @default(0)
+  totalVideosProduced Int      @default(0)
+  successfulRuns      Int      @default(0)
+  failedRuns          Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([enabled, nextRunAt])
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// AutomationRule — user-defined dispatch rules (block 3)
+// AutomationLog — per-cycle execution audit log
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-model AutomationRule {
-  id                String    @id @default(cuid())
-  userId            String
-  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name              String
-  enabled           Boolean   @default(true)
-  triggerSource     String    // winning_products | breakout_channels | ad_spy | viral_sounds
-  conditionLabel    String    @default("")
-  targetType        String    @default("youtube_automation") // youtube_automation | external_webhook
-  targetUrl         String
-  targetFormat      String    @default("short")
-  totalDispatches   Int       @default(0)
-  lastDispatchedAt  DateTime?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-
-  @@index([userId])
-}
-
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// AutomationLog — real dispatch audit trail (block 3)
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// One row per scheduler cycle execution. Captures the user, cycle ID,
+// selected opportunity (JSON), the dispatch result to the factory
+// (status, status_code, message), and the notify webhook result.
+// The worker writes a row at the END of each cycle (success or fail).
+//
+// The UI reads recent rows for a user to populate the "Last execution"
+// panel in SchedulerView with REAL data instead of mock numbers.
 model AutomationLog {
-  id              String   @id @default(cuid())
-  userId          String
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  ruleId          String?
-  ruleName        String
-  targetUrl       String
-  status          String   // success | failed
-  statusCode      Int?
-  responseTimeMs  Int?
-  message         String
-  payloadSummary  String   @default("")
-  createdAt       DateTime @default(now())
+  id                 String   @id @default(cuid())
+  userId             String?
+  user               User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cycleId            String
+  mode               String   @default("affiliate") // affiliate | ecommerce
+  opportunityTitle   String?
+  opportunityNiche   String?
+  opportunityAngle   String?
+  factoryStatus      String   // success | failed | unreachable
+  factoryStatusCode  Int?
+  factoryMessage     String?
+  factoryEndpoint    String?
+  notifyStatus       String?  // success | failed | not_configured
+  notifyStatusCode   Int?
+  notifyMessage      String?
+  executionTimeMs    Int      @default(0)
+  status             String   @default("completed") // completed | failed
+  createdAt          DateTime @default(now())
 
   @@index([userId, createdAt])
-}
-
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// AffiliateOffer — user-editable catalog (block 4)
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Fields gravity/epc/unitsSold are OPTIONAL template hints seeded as
-// 'plantilla' — they are illustrative, not measured. The user owns and
-// edits their own catalog rows.
-model AffiliateOffer {
-  id              String    @id @default(cuid())
-  userId          String
-  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title           String
-  network         String    @default("JVZoo")
-  niche           String    @default("")
-  price           String    @default("")
-  payoutAvg       String    @default("")
-  commissionPct   Float?
-  gravityScore    Float?
-  unitsSold       Int?
-  epc             String    @default("")
-  vendor          String    @default("")
-  affiliatePageUrl String   @default("")
-  salesPageUrl    String    @default("")
-  hook            String    @default("")
-  isTemplate      Boolean   @default(false)
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-
-  @@index([userId])
-  @@index([userId, niche])
+  @@index([cycleId])
+  @@index([status])
 }
