@@ -57,6 +57,11 @@ server.log
 db/*.db
 db/*.db-journal
 db/*.db-*
+# Prisma SQLite artifacts (audit-4): never commit the local DB or its
+# WAL/journal files — they contain user data and are machine-specific.
+**/*.db
+**/*.db-journal
+**/*.db-*
 
 # Sandbox / agent artifacts
 tool-results/
