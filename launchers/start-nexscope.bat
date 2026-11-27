@@ -71,7 +71,12 @@ cd /d "%INSTALL_DIR%"
 REM --- 4. Crear .env.local si no existe ---
 if not exist ".env.local" (
     echo.
-    echo [..] Creando archivo .env.local con valores por defecto...
+    echo [..] Generando SCHEDULER_WORKER_SECRET aleatorio (32+ caracteres) y creando .env.local...
+    set "RAND_SECRET="
+    for /f "usebackq delims=" %%S in (`powershell -NoProfile -Command "[System.Guid]::NewGuid().ToString('N') + [System.Guid]::NewGuid().ToString('N')"` ) do set "RAND_SECRET=%%S"
+    if not defined RAND_SECRET (
+        for /f "usebackq delims=" %%S in (`powershell -NoProfile -Command "$b = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { '{0:x2}' -f $_ })"` ) do set "RAND_SECRET=%%S"
+    )
     (
         echo # Configuracion de NEX-SCOPE
         echo NEXT_PUBLIC_APP_URL=http://localhost:3000
@@ -82,8 +87,8 @@ if not exist ".env.local" (
         echo # YouTube Data API v3
         echo YOUTUBE_API_KEY=
         echo.
-        echo # Scheduler worker secret ^>= 16 chars ^(genera uno aleatorio^)
-        echo SCHEDULER_WORKER_SECRET=cambia-esto-por-un-secreto-aleatorio-largo-de-32-chars-minimo
+        echo # Scheduler worker secret ^>= 16 chars ^(generado aleatoriamente^)
+        echo SCHEDULER_WORKER_SECRET=!RAND_SECRET!
         echo.
         echo # Trust proxy ^(true si hay Caddy/Nginx/Cloudflare delante^)
         echo TRUST_PROXY=false
@@ -91,7 +96,7 @@ if not exist ".env.local" (
         echo # Factory URL ^(FastAPI local^)
         echo FACTORY_URL=http://127.0.0.1:8000
     ) > .env.local
-    echo [OK] .env.local creado.
+    echo [OK] .env.local creado con secreto aleatorio.
     echo.
     echo ============================================================
     echo   AVISO IMPORTANTE

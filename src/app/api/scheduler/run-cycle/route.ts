@@ -13,7 +13,7 @@ import {
 
 function workerSecretMatches(headerValue: string | null): boolean {
   const expected = process.env.SCHEDULER_WORKER_SECRET;
-  if (!expected || typeof expected !== 'string' || expected.length < 16) {
+  if (!expected || typeof expected !== 'string' || expected.length < 16 || expected.startsWith('cambia-esto')) {
     return false;
   }
   if (!headerValue) return false;

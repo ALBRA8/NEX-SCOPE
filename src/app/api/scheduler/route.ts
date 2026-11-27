@@ -21,8 +21,8 @@ import {
 
 function workerSecretMatches(headerValue: string | null): boolean {
   const expected = process.env.SCHEDULER_WORKER_SECRET;
-  if (!expected || typeof expected !== 'string' || expected.length < 16) {
-    // Secret not configured or too short — refuse all worker requests.
+  if (!expected || typeof expected !== 'string' || expected.length < 16 || expected.startsWith('cambia-esto')) {
+    // Secret not configured, too short, or placeholder — refuse all worker requests.
     return false;
   }
   if (!headerValue) return false;

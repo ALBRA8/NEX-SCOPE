@@ -47,8 +47,8 @@ function log(level, msg, extra) {
   else console.log(line);
 }
 
-if (!WORKER_SECRET || WORKER_SECRET.length < 16) {
-  console.error('[worker:error] SCHEDULER_WORKER_SECRET is missing or too short (need >= 16 chars). Worker will not start.');
+if (!WORKER_SECRET || WORKER_SECRET.length < 16 || WORKER_SECRET.startsWith('cambia-esto')) {
+  console.error('[worker:error] SCHEDULER_WORKER_SECRET is missing, too short (need >= 16 chars), or still set to placeholder ("cambia-esto..."). Worker will not start.');
   process.exit(1);
 }
 

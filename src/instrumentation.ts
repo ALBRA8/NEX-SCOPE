@@ -23,9 +23,9 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
 
   const secret = process.env.SCHEDULER_WORKER_SECRET;
-  if (!secret || secret.length < 16) {
+  if (!secret || secret.length < 16 || secret.startsWith('cambia-esto')) {
     console.warn(
-      '[instrumentation] SCHEDULER_WORKER_SECRET not set or too short — scheduler worker will NOT run. ' +
+      '[instrumentation] SCHEDULER_WORKER_SECRET not set, too short, or placeholder ("cambia-esto...") — scheduler worker will NOT run. ' +
         'Set it in .env.local (>= 16 chars) and restart.'
     );
     return;
