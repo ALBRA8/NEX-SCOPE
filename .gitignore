@@ -78,3 +78,6 @@ download/*.pdf
 download/*.png
 download/*.html
 .provider-settings.json
+
+.server_log.txt
+AGENTS.md
