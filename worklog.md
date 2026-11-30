@@ -951,3 +951,147 @@ EXIT=0
   FAIL: 0
   SKIP: 0
 EXIT=0
+
+---
+Task ID: nexscope-next-security-update
+Branch: chore/next-security-update
+Date: 2026-11-30
+Task: Actualización de seguridad de Next.js en rama aislada (no tocar main)
+
+Aviso de seguridad corregido:
+- next 16.0.0 - 16.4.4 afectado por 7 advisories (severity: moderate), publicados el Nov 3, 2026:
+  * GHSA-mfr8-8qww-v76h — Cross-tenant sensitive information disclosure in Next.js 'use cache' when called through unstable_cache
+  * GHSA-vc7v-qv4w-wrv8 — Cache leak across root param values in nested 'use cache' functions (follow-up)
+  * GHSA-vvgp-ww4w-46vf — Cache poisoning of shared fallback shells in Cache Components via request-supplied placeholder route params
+  * GHSA-rhh4-g77r-r9qj — Cross-user cache disclosure and poisoning in Next.js use cache with binary arguments
+  * GHSA-pc58-hwjq-p385 — Cross-client response injection and disclosure in self-hosted Next.js applications forwarding fetched responses
+  * GHSA-7qx7-33qx-rqx2 — SVG rejection bypass in Next.js image optimization
+  * GHSA-f3mh-rxg3-f5g2 — HttpOnly cookie exposure through internal response header on Next.js Edge runtime routes
+- Fuente oficial: https://nextjs.org/blog/november-2026-security-release + https://github.com/vercel/next.js/security/advisories
+
+Versión anterior → nueva:
+- package.json spec:   "next": "^16.1.1" → "next": "^16.4.6"
+- package.json spec:   "eslint-config-next": "^16.1.1" → "^16.4.6"
+- lockfile version:    next@16.4.2 → next@16.4.6
+- installed version:   16.4.2 → 16.4.6 (worktree-local node_modules)
+
+Verificación de que el aviso se corrige:
+- `npm audit --omit=dev` ANTES: 2 vulnerabilities (1 moderate next, 1 high sharp)
+- `npm audit --omit=dev` DESPUÉS: 1 vulnerability (1 high sharp — NO corregido, fuera del alcance de esta tarea)
+- El aviso moderate de next HA DESAPARECIDO de la salida de npm audit.
+
+PeerDependencies:
+- `npm ls next eslint-config-next` muestra ambos en 16.4.6 sin warnings de peer deps.
+- 6 warnings de install-scripts (postinstall de @prisma/client, @prisma/engines, esbuild, prisma, sharp, unrs-resolver) — son esperados y no bloqueantes.
+
+Cambios de comportamiento detectados (16.4.2 → 16.4.6):
+
+16.4.3 (Oct 23):
+- "Don't load the app-page runtime in proxy.ts" — NEX-SCOPE no tiene proxy.ts ni middleware.ts. No aplica.
+- "Revert Turbopack: loader change invalidation" — solo dev mode. No afecta producción.
+- "Avoid loading standalone React in server bootstrap" — verificado: build sigue pasando, runtime OK.
+- OpenTelemetry traces — NEX-SCOPE no usa OpenTelemetry. No aplica.
+
+16.4.4 (Nov 2):
+- "Reload on missed Turbopack startup CSS updates" — solo dev mode.
+- "Revert Optimize strict module factory chunks" — Turbopack bundling, backward compatible.
+- "Emit the Turbopack shared-runtime bootstrap in the PPR resume so it gets the CSP nonce" — NEX-SCOPE NO tiene partialPrefetching ni cacheComponents habilitados en next.config.ts. No aplica.
+- "Use fast-jwt instead of jsonwebtoken" — cambio interno de Next.js. NEX-SCOPE usa `jsonwebtoken` directamente en src/lib/auth.ts — sin impacto (nuestro código importa el paquete, no el interno de Next.js).
+
+16.4.5 (Nov 3, SECURITY RELEASE):
+- Todos los 7 advisories corregidos. Esta es la razón principal del upgrade.
+- NEX-SCOPE no usa 'use cache' ni unstable_cache() directamente, pero la corrección protege si se adoptan en el futuro.
+- La corrección de SVG en image optimization protege el endpoint /api/thumbnail-analyzer indirectamente.
+
+16.4.6 (Nov 9):
+- "Automatically compress route handler responses if not already compressed" — RELEVANTE para /api/scheduler y otras API routes. Verificado: las respuestas siguen siendo JSON válidas, sin afectar el contract. Los headers Content-Length pueden cambiar si el cliente envía Accept-Encoding: gzip.
+- "Turbopack GC fixes for dev" — solo dev mode.
+- "Pin Tailwind to 4.3.3 in create-next-app" — no aplica (NEX-SCOPE ya existe).
+
+Evaluación de impacto en componentes específicos del proyecto:
+- middleware/proxy: NO aplica (no hay middleware.ts ni proxy.ts).
+- cabeceras: next.config.ts securityHeaders intactas, sin cambios.
+- Turbopack: turbopack.root = resolve(process.cwd(), "..") sigue funcionando (build verde).
+- cache: sin 'use cache' en el código. Advisories protegen uso futuro.
+- next.config.ts: sin cambios requeridos.
+- instrumentation.ts: funciona correctamente con 16.4.6. Verificado: el mensaje "[instrumentation] scheduler worker is managed externally — skipping in-process spawn" aparece en el log cuando SCHEDULER_WORKER_EXTERNAL=1.
+- /api/scheduler: responde 200 con X-Worker-Secret (auth dual JWT+worker-secret intacta). cron_status='active' cuando usuario tiene enabled=true.
+
+Salida real de verificación (sin secretos):
+
+--- npx prisma generate ---
+Prisma schema loaded from prisma/schema.prisma
+✔ Generated Prisma Client (v6.12.0) to ./node_modules/@prisma/client in 106ms
+
+--- npm run lint ---
+> nexscope@0.4.0 lint
+> eslint .
+(clean — 0 errors, 0 warnings)
+
+--- npm run typecheck ---
+> nexscope@0.4.0 typecheck
+> tsc --noEmit
+EXIT=0 (sin output = sin errores)
+
+--- npm run build ---
+▲ Next.js 16.4.6 (Turbopack)
+✓ Running next.config.ts took 25ms
+  Creating an optimized production build ...
+✓ Compiled successfully
+[lista completa de rutas /api/* incluyendo /api/scheduler, /api/scheduler/run-cycle, /api/scheduler/test-webhook]
+> nexscope@0.4.0 postbuild
+> [postbuild script copy .next/static + public to standalone]
+EXIT=0
+
+--- npm test ---
+SSRF unit tests: 36 passed, 0 failed
+Rate-limit unit tests: 7 passed, 0 failed
+Scheduler unit tests: 6 passed, 0 failed
+EXIT=0
+
+--- python scripts/e2e_hardening.py ---
+Block 1 (worker real): 1.1, 1.2, 1.3 PASS
+Block 2 (webhook notification): 2.1, 2.2, 2.3, 2.4 PASS
+Block 3 (SSRF completo): 3.1, 3.2, 3.3 PASS
+Block 4 (DB en repo): 4.1 PASS
+Block 5 (rate limit): 5.1 PASS
+Block 6 (memory.ts): informational
+Summary: 12 PASS / 0 FAIL / 0 SKIP
+
+--- bash scripts/test_auth.sh ---
+Resultado: 9 pass / 0 fail
+
+--- bash scripts/test_multiuser_isolation.sh ---
+Resultado: 10 pass / 0 fail
+
+--- bash scripts/test_persistence.sh ---
+ALL TESTS COMPLETED (14 pasos)
+EXIT=0
+
+Prueba de arranque real con launcher (./launchers/start-server.sh):
+- Servidor sube en :3000 (Next.js 16.4.6, production mode, standalone).
+- instrumentation.ts detecta SCHEDULER_WORKER_EXTERNAL=1 y NO spawnea worker duplicado — log confirma: "[instrumentation] scheduler worker is managed externally — skipping in-process spawn".
+- Worker (scripts/scheduler-worker.js) arranca como proceso separado, pollea /api/scheduler cada POLL_INTERVAL_SEC.
+- Badge del scheduler: cron_status='active' cuando usuario tiene enabled=true → UI muestra "🟢 ACTIVO (worker)".
+- Trabajador verificado con WORKER_LOG_LEVEL=debug: ticks cada 5s, "0 user(s) due for a cycle" cuando nextRunAt es futuro, detecta usuario habilitado cuando nextRunAt <= now.
+
+npm audit --omit=dev (post-upgrade):
+- sharp <=0.35.5-rc.1 — Severity: HIGH — CVE-2026-33327, CVE-2026-33328, CVE-2026-35590, CVE-2026-35591 (libvips), GHSA-g89c-p67h-r497 + GHSA-2jg2-4ch7-h545 (libheif), CVE-2026-96889 (librsvg). Fix requiere `npm audit fix --force` que instalaría sharp@0.35.6 (breaking change). NO corregido — fuera del alcance de esta tarea (solo next + eslint-config-next).
+- next: SIN vulnerabilidades (los 7 advisories de 16.0.0-16.4.4 están corregidos en 16.4.5+).
+
+Conclusion:
+- Upgrade de next 16.4.2 → 16.4.6 exitoso.
+- 7 advisories de seguridad corregidos.
+- 0 errores TS, 0 errores ESLint, build verde.
+- 49 tests unitarios + 12 E2E + 33 shell tests todos verde.
+- Launcher funcional con instrumentation.ts + worker externo.
+- sharp permanece vulnerable (high) — requiere decisión separada del usuario sobre si aceptar el breaking change a sharp@0.35.6.
+
+Files modified:
+- package.json: next ^16.1.1 → ^16.4.6, eslint-config-next ^16.1.1 → ^16.4.6
+- package-lock.json: next 16.4.2 → 16.4.6, eslint-config-next 16.4.2 → 16.4.6
+
+NOT committed (intentionally):
+- .env.local (gitignored, contains test secrets — not real prod secrets)
+- prisma/migrations/ (created during testing; project uses `prisma db push` not migrations)
+- prisma/db/custom.db (gitignored)
