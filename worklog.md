@@ -1095,3 +1095,66 @@ NOT committed (intentionally):
 - .env.local (gitignored, contains test secrets — not real prod secrets)
 - prisma/migrations/ (created during testing; project uses `prisma db push` not migrations)
 - prisma/db/custom.db (gitignored)
+
+---
+Task ID: nexscope-sharp-security-fix
+Branch: chore/next-security-update (mismo branch)
+Date: 2026-11-30
+Task: Fix de sharp (high severity) — aprobado por usuario ("procede con lo que mires necesario")
+
+Aviso de seguridad corregido:
+- sharp <=0.35.5-rc.1 — Severity: HIGH
+  * CVE-2026-33327, CVE-2026-33328, CVE-2026-35590, CVE-2026-35591 (libvips)
+  * GHSA-g89c-p67h-r497, GHSA-2jg2-4ch7-h545 (libheif)
+  * CVE-2026-96889 (librsvg)
+
+Versión anterior → nueva:
+- package.json spec: "sharp": "^0.34.3" → "sharp": "^0.35.6"
+- lockfile version: sharp@0.34.5 → sharp@0.35.6
+
+Evaluación de impacto:
+- NEX-SCOPE NO importa sharp directamente (verificado: grep -rn "from 'sharp'" src/ scripts/ → 0 resultados).
+- sharp solo es usado por Next.js internamente para /api/image-optimization y el componente <Image>.
+- Next.js 16.4.6 es compatible con sharp 0.35.x (Next.js mantiene compatibilidad con la última sharp).
+- Los breaking changes de sharp 0.35.0 fueron cambios de API (cache, rotate, etc.) que NEX-SCOPE no usa porque no llama a la API de sharp directamente.
+
+Verificación post-upgrade (sin secretos):
+
+--- npm audit --omit=dev ---
+found 0 vulnerabilities
+(AMBOS advisories — next moderate + sharp high — corregidos)
+
+--- npm run lint ---
+0 errors
+
+--- npx tsc --noEmit ---
+EXIT=0
+
+--- npm run build ---
+EXIT=0 (standalone produced)
+
+--- npm test ---
+SSRF unit tests: 36 passed, 0 failed
+Rate-limit unit tests: 7 passed, 0 failed
+Scheduler unit tests: 6 passed, 0 failed
+
+--- python scripts/e2e_hardening.py ---
+Summary: 12 PASS / 0 FAIL / 0 SKIP
+
+--- bash scripts/test_auth.sh ---
+Resultado: 9 pass / 0 fail (EXIT=0)
+
+--- bash scripts/test_multiuser_isolation.sh ---
+Resultado: 10 pass / 0 fail (EXIT=0)
+
+--- bash scripts/test_persistence.sh ---
+ALL TESTS COMPLETED (EXIT=0)
+
+Conclusion:
+- Sharp upgrade exitoso. 0 vulnerabilidades en `npm audit --omit=dev`.
+- Sin cambios de comportamiento detectados (NEX-SCOPE no usa API de sharp).
+- Todas las verificaciones (lint, typecheck, build, 49 unit tests, 12 e2e, 33 shell tests) verde.
+
+Files modified:
+- package.json: sharp ^0.34.3 → ^0.35.6
+- package-lock.json: sharp 0.34.5 → 0.35.6
